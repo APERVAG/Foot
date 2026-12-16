@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fiche Match — A4</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',Helvetica,Arial,sans-serif; }
+  body { background:#0b0e13; padding:20px; display:flex; justify-content:center; }
+  .page { width:794px; height:1123px; background:#12161d; color:#e8ecf1; border-radius:24px; overflow:hidden; padding-bottom:20px; }
+  .header { background:linear-gradient(160deg,#182130,#0e1420); padding:26px 40px 24px; text-align:center; border-bottom:1px solid #232b3a; }
+  .comp { color:#4ade80; font-weight:800; letter-spacing:4px; font-size:15px; text-transform:uppercase; }
+  .date { font-size:13px; color:#8b96a8; margin-top:8px; }
+  .teams { display:flex; justify-content:space-between; align-items:center; margin-top:22px; }
+  .team { text-align:center; width:180px; }
+  .badge { width:84px; height:84px; border-radius:50%; margin:0 auto; display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:800; color:#fff; box-shadow:0 0 0 4px rgba(255,255,255,.08), 0 8px 24px rgba(0,0,0,.5); }
+  .psg { background:linear-gradient(145deg,#1d5c96,#003a75); }
+  .om { background:linear-gradient(145deg,#e0455a,#8f0e26); }
+  .tname { font-weight:700; font-size:16px; margin-top:10px; }
+  .form { font-size:12px; color:#8b96a8; margin-top:2px; }
+  .scorebox { text-align:center; }
+  .score { font-size:64px; font-weight:900; letter-spacing:2px; background:linear-gradient(180deg,#ffffff,#c7d0dd); -webkit-background-clip:text; background-clip:text; color:transparent; line-height:1; }
+  .res { display:inline-block; margin-top:10px; background:#16a34a; color:#fff; font-size:12px; font-weight:800; letter-spacing:2px; padding:6px 20px; border-radius:999px; text-transform:uppercase; }
+  .section { padding:0 36px; margin-top:18px; }
+  .titre { font-size:13px; font-weight:800; letter-spacing:3px; color:#9aa6b8; text-transform:uppercase; margin-bottom:10px; display:flex; align-items:center; gap:8px; }
+  .titre::after { content:''; flex:1; height:1px; background:#232b3a; }
+  .card { background:#1a212c; border:1px solid #262f3f; border-radius:16px; padding:16px 20px; }
+  .pitch { position:relative; height:250px; border-radius:16px; overflow:hidden; border:1px solid #262f3f;
+    background:repeating-linear-gradient(90deg,#1f7a3d 0 60px,#1b6e37 60px 120px); }
+  .pline { position:absolute; border:2px solid rgba(255,255,255,.75); }
+  .mid { left:50%; top:0; bottom:0; width:0; border-width:0 1px 0 0; }
+  .circle { left:50%; top:50%; width:76px; height:76px; border-radius:50%; transform:translate(-50%,-50%); }
+  .box-l { left:-2px; top:55px; width:62px; height:140px; border-left:none; }
+  .box-r { right:-2px; top:55px; width:62px; height:140px; border-right:none; }
+  .player { position:absolute; text-align:center; transform:translate(-50%,-50%); }
+  .dot { width:24px; height:24px; border-radius:50%; margin:0 auto; display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:800; color:#fff; border:2px solid rgba(255,255,255,.9); box-shadow:0 3px 8px rgba(0,0,0,.4); }
+  .pname { font-size:8px; font-weight:700; margin-top:3px; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.6); }
+  .evt { font-size:13px; padding:7px 0; border-bottom:1px solid #232b3a; display:flex; justify-content:space-between; }
+  .evt:last-child { border-bottom:none; }
+  .evt .min { color:#4ade80; font-weight:800; width:44px; }
+  .stat { display:flex; align-items:center; margin:9px 0; }
+  .stat .v { width:48px; font-weight:800; font-size:13px; text-align:center; }
+  .stat .lbl { width:130px; text-align:center; font-size:10px; font-weight:700; letter-spacing:1px; color:#9aa6b8; text-transform:uppercase; }
+  .bar { flex:1; display:flex; height:8px; border-radius:99px; overflow:hidden; background:#262f3f; }
+  .bar .l { background:linear-gradient(90deg,#3b82f6,#60a5fa); }
+  .bar .r { background:linear-gradient(90deg,#f87171,#ef4444); }
+  .info { font-size:13px; line-height:1.7; color:#c6cfdb; }
+  .info b { color:#fff; }
+  .foot { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:#c6cfdb; }
+  .note { color:#fbbf24; font-weight:800; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="header">
+    <div class="comp">Ligue 1 · Journée 24</div>
+    <div class="date">Samedi 15 février 2025 · 21h00 · Parc des Princes, Paris</div>
+    <div class="teams">
+      <div class="team"><div class="badge psg">PSG</div><div class="tname">Paris SG</div><div class="form">4-3-3</div></div>
+      <div class="scorebox"><div class="score">3–1</div><br><span class="res">Victoire</span></div>
+      <div class="team"><div class="badge om">OM</div><div class="tname">Marseille</div><div class="form">4-2-3-1</div></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="titre">Compositions</div>
+    <div class="pitch">
+      <div class="pline mid"></div><div class="pline circle"></div><div class="pline box-l"></div><div class="pline box-r"></div>
+      <div class="player" style="left:8%;top:50%"><div class="dot" style="background:#1d5c96">1</div><div class="pname">Donnarumma</div></div>
+      <div class="player" style="left:15%;top:20%"><div class="dot" style="background:#1d5c96">3</div><div class="pname">Hernandez</div></div>
+      <div class="player" style="left:15%;top:40%"><div class="dot" style="background:#1d5c96">4</div><div class="pname">Beraldo</div></div>
+      <div class="player" style="left:15%;top:60%"><div class="dot" style="background:#1d5c96">25</div><div class="pname">Mendes</div></div>
+      <div class="player" style="left:15%;top:80%"><div class="dot" style="background:#1d5c96">2</div><div class="pname">Hakimi</div></div>
+      <div class="player" style="left:26%;top:30%"><div class="dot" style="background:#d9a514">17</div><div class="pname">Vitinha</div></div>
+      <div class="player" style="left:27%;top:50%"><div class="dot" style="background:#d9a514">33</div><div class="pname">Zaïre-Emery</div></div>
+      <div class="player" style="left:26%;top:70%"><div class="dot" style="background:#d9a514">8</div><div class="pname">Ruiz</div></div>
+      <div class="player" style="left:40%;top:25%"><div class="dot" style="background:#0e1420">7</div><div class="pname">Dembélé</div></div>
+      <div class="player" style="left:42%;top:50%"><div class="dot" style="background:#0e1420">9</div><div class="pname">Ramos</div></div>
+      <div class="player" style="left:40%;top:75%"><div class="dot" style="background:#0e1420">10</div><div class="pname">Mbappé</div></div>
+      <div class="player" style="left:92%;top:50%"><div class="dot" style="background:#c8102e">1</div><div class="pname">Rulli</div></div>
+      <div class="player" style="left:85%;top:20%"><div class="dot" style="background:#2aa3d1">7</div><div class="pname">Merlin</div></div>
+      <div class="player" style="left:85%;top:40%"><div class="dot" style="background:#2aa3d1">5</div><div class="pname">Balerdi</div></div>
+      <div class="player" style="left:85%;top:60%"><div class="dot" style="background:#2aa3d1">4</div><div class="pname">Gigot</div></div>
+      <div class="player" style="left:85%;top:80%"><div class="dot" style="background:#2aa3d1">2</div><div class="pname">Clauss</div></div>
+      <div class="player" style="left:74%;top:30%"><div class="dot" style="background:#2aa3d1">8</div><div class="pname">Højbjerg</div></div>
+      <div class="player" style="left:73%;top:50%"><div class="dot" style="background:#2aa3d1">11</div><div class="pname">Rabiot</div></div>
+      <div class="player" style="left:62%;top:25%"><div class="dot" style="background:#d9a514">7</div><div class="pname">Ndiaye</div></div>
+      <div class="player" style="left:59%;top:50%"><div class="dot" style="background:#d9a514">10</div><div class="pname">Greenwood</div></div>
+      <div class="player" style="left:62%;top:75%"><div class="dot" style="background:#d9a514">19</div><div class="pname">Luis Henrique</div></div>
+      <div class="player" style="left:50%;top:92%"><div class="dot" style="background:#c8102e">9</div><div class="pname">Gouiri</div></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="titre">Résumé du match</div>
+    <div class="card">
+      <div class="evt"><span><span class="min">12'</span> ⚽ Mbappé (penalty)</span><b>1–0</b></div>
+      <div class="evt"><span><span class="min">34'</span> 🟨 Zaïre-Emery</span><span></span></div>
+      <div class="evt"><span><span class="min">58'</span> ⚽ Gouiri</span><b>1–1</b></div>
+      <div class="evt"><span><span class="min">78'</span> 🔁 Dembélé → Barcola</span><span></span></div>
+      <div class="evt"><span><span class="min">81'</span> ⚽ Barcola</span><b>2–1</b></div>
+      <div class="evt"><span><span class="min">90'</span> ⚽ Ramos</span><b>3–1</b></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="titre">Statistiques</div>
+    <div class="card">
+      <div class="stat"><span class="v" style="color:#60a5fa">58%</span><span class="lbl">Possession</span><div class="bar"><div class="l" style="width:58%"></div><div class="r" style="width:42%"></div></div><span class="v" style="color:#f87171">42%</span></div>
+      <div class="stat"><span class="v" style="color:#60a5fa">14</span><span class="lbl">Tirs</span><div class="bar"><div class="l" style="width:64%"></div><div class="r" style="width:36%"></div></div><span class="v" style="color:#f87171">8</span></div>
+      <div class="stat"><span class="v" style="color:#60a5fa">7</span><span class="lbl">Tirs cadrés</span><div class="bar"><div class="l" style="width:70%"></div><div class="r" style="width:30%"></div></div><span class="v" style="color:#f87171">3</span></div>
+      <div class="stat"><span class="v" style="color:#60a5fa">8</span><span class="lbl">Corners</span><div class="bar"><div class="l" style="width:67%"></div><div class="r" style="width:33%"></div></div><span class="v" style="color:#f87171">4</span></div>
+      <div class="stat"><span class="v" style="color:#60a5fa">11/2</span><span class="lbl">Fautes / HJ</span><div class="bar"><div class="l" style="width:44%"></div><div class="r" style="width:56%"></div></div><span class="v" style="color:#f87171">14/4</span></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="titre">Infos pratiques</div>
+    <div class="card info">
+      👨‍⚖️ Arbitre : <b>M. Letexier</b> · 👥 <b>47 511</b> spectateurs · 🌤️ <b>12°C</b> · Billet <b>45€</b><br>
+      Entraîneurs : <b>Luis Enrique</b> (PSG) vs <b>R. De Zerbi</b> (OM)
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="titre">Avant le match</div>
+    <div class="card foot">
+      <span>🏅 1er PSG <b>58 pts</b> · 5e OM <b>44 pts</b></span>
+      <span class="note">⭐ Ma note : 8/10</span>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>
