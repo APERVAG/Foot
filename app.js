@@ -391,39 +391,146 @@ function autoCompleteMatch(m) {
   return { home, away };
 }
 
-function autoCompleteForm() {
+/* ============================================================
+   RECHERCHE DE MATCHS RÉELS — API TheSportsDB (clé publique 123, CORS *)
+   L'app propose les matchs qui collent ; l'utilisateur choisit.
+   ============================================================ */
+const TSDB = 'https://www.thesportsdb.com/api/v1/json/123/';
+const TSDB_LEAGUES = [
+  { id: '4334', label: 'Ligue 1' },
+  { id: '4335', label: 'La Liga' },
+  { id: '4332', label: 'Serie A' },
+  { id: '4331', label: 'Bundesliga' },
+  { id: '4328', label: 'Premier League' },
+  { id: '4330', label: 'Scottish Premiership' },
+  { id: '4337', label: 'Eredivisie' },
+  { id: '4338', label: 'Belgian Pro League' },
+  { id: '4344', label: 'Primeira Liga' },
+  { id: '4346', label: 'MLS' },
+  { id: '4480', label: 'Ligue des Champions' },
+  { id: '4481', label: 'Ligue Europa' },
+];
+
+function tsdbSeason(dateStr) {
+  const now = new Date();
+  const y = dateStr ? parseInt(dateStr.slice(0, 4), 10) : now.getFullYear();
+  const m = dateStr ? parseInt(dateStr.slice(5, 7), 10) : now.getMonth() + 1;
+  const start = m >= 7 ? y : y - 1;
+  return start + '-' + (start + 1);
+}
+
+async function fetchLeagueSeason(league, season) {
+  const res = await fetch(TSDB + 'eventsseason.php?id=' + league.id + '&season=' + encodeURIComponent(season));
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  return (data.events || []).map(ev => Object.assign({}, ev, { _league: league, _season: season }));
+}
+
+async function searchRealMatches() {
+  const q = normalizeStr(document.getElementById('matchSearchInput').value);
+  const box = document.getElementById('matchSearchResults');
+  if (!q) { box.innerHTML = '<p class="text-[11px] text-muted">Saisis un nom d\'équipe ou de compétition (ex: PSG, Marseille, Lens...).</p>'; return; }
+  box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche en cours (Ligue 1, C1, PL, Liga, Serie A, Bundesliga...)…</p>';
+  const dateStr = document.getElementById('matchForm').elements['date'].value;
+  const seasons = dateStr ? [tsdbSeason(dateStr)] : [tsdbSeason(''), tsdbSeason((new Date().getFullYear() - 1) + '-06-01')];
+  const tasks = [];
+  TSDB_LEAGUES.forEach(l => seasons.forEach(s => tasks.push(fetchLeagueSeason(l, s))));
+  const results = await Promise.allSettled(tasks);
+  const seen = new Set();
+  const found = [];
+  results.forEach(r => {
+    if (r.status !== 'fulfilled') return;
+    r.value.forEach(ev => {
+      if (!ev.idEvent || seen.has(ev.idEvent)) return;
+      seen.add(ev.idEvent);
+      const hn = normalizeStr(ev.strHomeTeam || '');
+      const an = normalizeStr(ev.strAwayTeam || '');
+      const ln = normalizeStr(ev._league.label) + ' ' + normalizeStr(ev.strLeague || '');
+      if (hn.includes(q) || an.includes(q) || q.includes(hn) || q.includes(an) || ln.includes(q)) {
+        found.push(ev);
+      }
+    });
+  });
+  found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
+  renderSearchResults(found.slice(0, 25), box, q);
+}
+
+function renderSearchResults(list, box, q) {
+  if (!list.length) {
+    box.innerHTML = '<p class="text-[11px]">❌ Aucun match trouvé pour « ' + esc(q) + ' ». Essaie un autre nom (ex: « PSG », « OM », « Lens »), ou cherche sur <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/recherche?q=' + encodeURIComponent(q) + '">L\'Équipe ↗</a>, ou remplis le formulaire à la main.</p>';
+    return;
+  }
+  box.innerHTML = '<p class="text-[11px] text-muted mb-1">' + list.length + ' match(s) trouvé(s) — clique sur celui que tu as vu au stade :</p>' + list.map((ev, i) => {
+    const hs = ev.intHomeScore !== null && ev.intHomeScore !== undefined ? ev.intHomeScore : '-';
+    const as = ev.intAwayScore !== null && ev.intAwayScore !== undefined ? ev.intAwayScore : '-';
+    const time = (ev.strTime || '').slice(0, 5).replace(':', 'h');
+    const played = ev.intHomeScore !== null && ev.intHomeScore !== undefined;
+    return '<button type="button" data-ev-idx="' + i + '" class="w-full text-left px-2 py-1.5 rounded-lg border border-[var(--border-card)] hover:border-[var(--accent)] transition mb-1">'
+      + '<div class="text-[11px] font-bold">' + esc(ev.strHomeTeam || '?') + ' ' + hs + ' - ' + as + ' ' + esc(ev.strAwayTeam || '?') + '</div>'
+      + '<div class="text-[10px] text-muted">' + esc(ev._league.label) + ' • ' + esc(ev.dateEvent || '') + (time ? ' ' + time : '') + ' • J' + esc(ev.intRound || '?') + (ev.strVenue ? ' • 🏟️ ' + esc(ev.strVenue) : '') + ' • ' + (played ? '✅ joué' : '📅 à venir') + '</div>'
+      + '</button>';
+  }).join('');
+  box.querySelectorAll('button[data-ev-idx]').forEach(btn => {
+    btn.addEventListener('click', () => fillFromEvent(list[parseInt(btn.dataset.evIdx, 10)]));
+  });
+}
+
+async function fillFromEvent(ev) {
+  const box = document.getElementById('matchSearchResults');
   const f = document.getElementById('matchForm');
-  const m = {
-    homeName: f.elements['homeName'].value.trim(),
-    awayName: f.elements['awayName'].value.trim(),
-    competition: f.elements['competition'].value.trim(),
-  };
-  const { home, away } = autoCompleteMatch(m);
-  const res = document.getElementById('autoCompleteResult');
-  res.classList.remove('hidden');
-  let html = '';
-  if (home) {
-    f.elements['homeColor'].value = home.color;
-    if (!f.elements['homeCoach'].value) f.elements['homeCoach'].value = home.coach;
-    if (!f.elements['stadium'].value) f.elements['stadium'].value = home.stadium;
-    if (!f.elements['city'].value) f.elements['city'].value = home.city;
-    html += `<div>🏠 <b>${esc(home.name)}</b> : stade ${esc(home.stadium)} (${esc(home.city)}), coach ${esc(home.coach)} — <a class="text-accent underline" href="${home.site}" target="_blank" rel="noopener">site officiel ↗</a></div>`;
-  } else if (m.homeName) {
-    html += `<div>🏠 « ${esc(m.homeName)} » non trouvé dans la base — <a class="text-accent underline" href="https://www.lequipe.fr/recherche?q=${encodeURIComponent(m.homeName)}" target="_blank" rel="noopener">chercher sur L'Équipe ↗</a></div>`;
+  const g = (el, v) => { if (el && v !== undefined && v !== null && v !== '') el.value = v; };
+  g(f.elements['date'], ev.dateEvent || '');
+  g(f.elements['time'], (ev.strTime || '').slice(0, 5));
+  g(f.elements['homeName'], ev.strHomeTeam || '');
+  g(f.elements['awayName'], ev.strAwayTeam || '');
+  g(f.elements['homeScore'], ev.intHomeScore);
+  g(f.elements['awayScore'], ev.intAwayScore);
+  g(f.elements['competition'], ev._league.label);
+  g(f.elements['round'], ev.intRound ? 'Journée ' + ev.intRound : '');
+  g(f.elements['stadium'], ev.strVenue || '');
+  box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails (stade, ville, arbitre, affluence, compos)…</p>';
+  try {
+    const res = await fetch(TSDB + 'lookupevent.php?id=' + ev.idEvent);
+    if (res.ok) {
+      const s = await res.json();
+      const d = (s.events && s.events[0]) || {};
+      g(f.elements['stadium'], d.strVenue || ev.strVenue);
+      g(f.elements['city'], d.strCity || '');
+      g(f.elements['referee'], d.strReferee || '');
+      g(f.elements['attendance'], d.strAttendance ? String(d.strAttendance).replace(/\D/g, ' ') : '');
+      if (d.strLeague) {
+        const lg = TSDB_LEAGUES.find(l => normalizeStr(d.strLeague).includes(normalizeStr(l.label).split(' ')[0]) || normalizeStr(l.label).includes(normalizeStr(d.strLeague).split(' ')[0]));
+        if (lg) g(f.elements['competition'], lg.label);
+      }
+      if (d.intRound) g(f.elements['round'], 'Journée ' + d.intRound);
+    }
+    const resL = await fetch(TSDB + 'lookuplineup.php?id=' + ev.idEvent);
+    if (resL.ok) {
+      const sl = await resL.json();
+      const lu = sl.lineup || [];
+      const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+      const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+      if (home.length) f.elements['homeLineup'].value = home.join('\n');
+      if (away.length) f.elements['awayLineup'].value = away.join('\n');
+    }
+  } catch (e) { /* détails partiels : on garde ce qu'on a */ }
+  // Couleurs, entraîneurs, stade de repli via la base de référence locale
+  const m = { homeName: f.elements['homeName'].value, awayName: f.elements['awayName'].value };
+  const ref = autoCompleteMatch(m);
+  if (ref.home) {
+    f.elements['homeColor'].value = ref.home.color;
+    g(f.elements['homeCoach'], ref.home.coach);
+    if (!f.elements['stadium'].value) g(f.elements['stadium'], ref.home.stadium);
+    if (!f.elements['city'].value) g(f.elements['city'], ref.home.city);
   }
-  if (away) {
-    f.elements['awayColor'].value = away.color;
-    if (!f.elements['awayCoach'].value) f.elements['awayCoach'].value = away.coach;
-    html += `<div>🚌 <b>${esc(away.name)}</b> : coach ${esc(away.coach)} — <a class="text-accent underline" href="${away.site}" target="_blank" rel="noopener">site officiel ↗</a></div>`;
-  } else if (m.awayName) {
-    html += `<div>🚌 « ${esc(m.awayName)} » non trouvé — <a class="text-accent underline" href="https://www.lequipe.fr/recherche?q=${encodeURIComponent(m.awayName)}" target="_blank" rel="noopener">chercher sur L'Équipe ↗</a></div>`;
+  if (ref.away) {
+    f.elements['awayColor'].value = ref.away.color;
+    g(f.elements['awayCoach'], ref.away.coach);
   }
-  if (!m.competition && home && away) {
-    f.elements['competition'].value = 'Ligue 1';
-    html += `<div>🏆 Compétition proposée : <b>Ligue 1</b> — <a class="text-accent underline" href="https://www.ligue1.fr" target="_blank" rel="noopener">ligue1.fr ↗</a></div>`;
-  }
-  html += `<div class="mt-1 text-muted">Sources : <a class="text-accent underline" href="https://www.lequipe.fr/Football/" target="_blank" rel="noopener">L'Équipe ↗</a> · <a class="text-accent underline" href="https://www.fff.fr" target="_blank" rel="noopener">FFF ↗</a> · <a class="text-accent underline" href="https://www.ligue1.fr" target="_blank" rel="noopener">LFP ↗</a> · <a class="text-accent underline" href="https://www.uefa.com" target="_blank" rel="noopener">UEFA ↗</a></div>`;
-  res.innerHTML = html;
+  const hs = ev.intHomeScore !== null && ev.intHomeScore !== undefined ? ev.intHomeScore : '';
+  const as = ev.intAwayScore !== null && ev.intAwayScore !== undefined ? ev.intAwayScore : '';
+  box.innerHTML = '<p class="text-[11px] text-accent font-bold">✅ « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
+    + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>';
 }
 
 /* ============================================================
@@ -644,7 +751,8 @@ function openForm(id) {
   resetForm();
   if (id) fillForm(matches.find(m => m.id === id));
   switchTab('identity');
-  document.getElementById('autoCompleteResult').classList.add('hidden');
+  document.getElementById('matchSearchResults').innerHTML = '';
+  document.getElementById('matchSearchInput').value = '';
   renderEventsInputs(id ? (matches.find(m => m.id === id).events || []) : []);
 }
 function closeForm() {
@@ -813,7 +921,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('closeFormModalBtn').addEventListener('click', closeForm);
   document.getElementById('cancelFormBtn').addEventListener('click', closeForm);
   document.getElementById('deleteMatchBtn').addEventListener('click', deleteMatch);
-  document.getElementById('autoCompleteBtn').addEventListener('click', autoCompleteForm);
+  document.getElementById('matchSearchBtn').addEventListener('click', searchRealMatches);
+  document.getElementById('matchSearchInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchRealMatches(); } });
   document.getElementById('matchForm').addEventListener('submit', saveForm);
   document.getElementById('addEventBtn').addEventListener('click', () => {
     document.getElementById('eventsContainer').appendChild(eventRow(null, 0));
