@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -401,6 +401,45 @@ function autoCompleteMatch(m) {
    L'app propose les matchs qui collent ; l'utilisateur choisit.
    ============================================================ */
 const TSDB = 'https://www.thesportsdb.com/api/v1/json/123/';
+
+/* football-data.org : source historique (clé API gratuite, à renseigner dans le formulaire) */
+const FD_API = 'https://api.football-data.org/v4/';
+const FD_CODES = {
+  '4334': 'FL1', '4328': 'PL', '4335': 'PD', '4332': 'SA', '4331': 'BL1',
+  '4337': 'DED', '4344': 'PPL', '4339': 'TR1', '4338': 'B1', '4340': 'DAN',
+  '4480': 'CL', '4481': 'EL', '4429': 'WC', '4346': 'MLS', '4350': 'MEX', '4351': 'BRA',
+};
+function fdKey() { return (localStorage.getItem('fd_api_key') || document.getElementById('matchSearchApiKey').value || '').trim(); }
+async function fdMatches(compCode, seasonYear) {
+  const key = fdKey();
+  if (!key) return [];
+  const res = await fetch(FD_API + 'competitions/' + compCode + '/matches?season=' + seasonYear, { headers: { 'X-Auth-Token': key } });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.matches || []).map(m => ({
+    idEvent: 'fd-' + m.id,
+    _source: 'fd', _fdId: m.id,
+    strEvent: m.homeTeam.name + ' vs ' + m.awayTeam.name,
+    dateEvent: (m.utcDate || '').slice(0, 10),
+    strTime: (m.utcDate || '').slice(11, 16),
+    strHomeTeam: m.homeTeam.name, strAwayTeam: m.awayTeam.name,
+    intHomeScore: m.score && m.score.fullTime ? m.score.fullTime.home : null,
+    intAwayScore: m.score && m.score.fullTime ? m.score.fullTime.away : null,
+    strVenue: m.venue || '', strLeague: data.competition ? data.competition.name : compCode,
+    intRound: m.matchday || null,
+    idLeague: compCode,
+    _league: { id: compCode, label: data.competition ? data.competition.name : compCode },
+    _season: seasonYear,
+  }));
+}
+async function fdMatchDetails(fdId) {
+  const key = fdKey();
+  if (!key) return null;
+  const res = await fetch(FD_API + 'matches/' + fdId, { headers: { 'X-Auth-Token': key } });
+  if (!res.ok) return null;
+  return res.json();
+}
+
 /* id = idLeague TheSportsDB ; label = nom affiché (strLeague de l'API prioritaire) */
 const TSDB_LEAGUES = [
   // Europe — top divisions (IDs vérifiés)
@@ -469,7 +508,9 @@ async function runBatches(thunks, batchSize) {
 async function searchRealMatches() {
   const q = normalizeStr(document.getElementById('matchSearchInput').value);
   const compId = document.getElementById('matchSearchComp').value;
-  const singleDate = document.getElementById('matchSearchDate').value;
+  const seasonSel = document.getElementById('matchSearchSeason').value;
+  let singleDate = document.getElementById('matchSearchDate').value;
+  if (!singleDate) singleDate = document.getElementById('matchForm').elements['date'].value;
   const from = document.getElementById('matchSearchFrom').value;
   const to = document.getElementById('matchSearchTo').value;
   const box = document.getElementById('matchSearchResults');
@@ -501,6 +542,13 @@ async function searchRealMatches() {
   // 2) Recherche par ligue/saison
   const refDate = singleDate || from || '';
   const seasons = refDate ? [tsdbSeason(refDate)] : [tsdbSeason('')];
+  const seasonYear = seasonSel ? parseInt(seasonSel, 10) : (refDate ? parseInt(refDate.slice(0, 4), 10) : new Date().getFullYear());
+  // 2b) Source historique football-data.org si une clé est renseignée
+  const fdLeagues = compId ? [compId] : Object.keys(FD_CODES);
+  if (fdKey()) {
+    const fdEvents = await runBatches(fdLeagues.map(id => () => fdMatches(FD_CODES[id] || id, seasonYear)), 4);
+    events = events.concat(fdEvents);
+  }
   let leagues = TSDB_LEAGUES;
   if (compId) leagues = TSDB_LEAGUES.filter(l => l.id === compId);
   else if (q) {
@@ -520,7 +568,10 @@ async function searchRealMatches() {
   const found = [];
   events.forEach(ev => {
     if (!ev.idEvent || seen.has(ev.idEvent)) return;
-    if (compId && String(ev.idLeague || (ev._league && ev._league.id)) !== String(compId)) return;
+    if (compId) {
+      const evLeague = String(ev.idLeague || (ev._league && ev._league.id) || '');
+      if (evLeague !== String(compId) && evLeague !== String(FD_CODES[compId] || '')) return;
+    }
     const hn = normalizeStr(ev.strHomeTeam || '');
     const an = normalizeStr(ev.strAwayTeam || '');
     const ln = normalizeStr((ev._league && ev._league.label) || '') + ' ' + normalizeStr(ev.strLeague || '');
@@ -568,6 +619,16 @@ async function fillFromEvent(ev) {
   g(f.elements['stadium'], ev.strVenue || '');
   box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails (stade, ville, arbitre, affluence, compos)…</p>';
   try {
+    if (ev._source === 'fd' && ev._fdId) {
+      const d = await fdMatchDetails(ev._fdId);
+      if (d) {
+        g(f.elements['stadium'], d.venue && d.venue.name);
+        g(f.elements['city'], d.venue && d.venue.city);
+        const refs = (d.referees || []).map(r => r.name).filter(Boolean);
+        if (refs.length) g(f.elements['referee'], refs.join(', '));
+        g(f.elements['attendance'], d.attendance ? String(d.attendance) : '');
+      }
+    } else {
     const s = await tsdbGet('lookupevent.php?id=' + ev.idEvent);
     const d = (s.events && s.events[0]) || {};
     g(f.elements['stadium'], d.strVenue || ev.strVenue);
@@ -576,12 +637,15 @@ async function fillFromEvent(ev) {
     g(f.elements['attendance'], d.strAttendance ? String(d.strAttendance).replace(/[^0-9]/g, ' ') : '');
     if (d.strLeague) g(f.elements['competition'], d.strLeague);
     if (d.intRound) g(f.elements['round'], 'Journée ' + d.intRound);
-    const sl = await tsdbGet('lookuplineup.php?id=' + ev.idEvent);
-    const lu = sl.lineup || [];
-    const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
-    const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
-    if (home.length) f.elements['homeLineup'].value = home.join('\n');
-    if (away.length) f.elements['awayLineup'].value = away.join('\n');
+    if (ev._source !== 'fd') {
+      const sl = await tsdbGet('lookuplineup.php?id=' + ev.idEvent);
+      const lu = sl.lineup || [];
+      const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+      const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+      if (home.length) f.elements['homeLineup'].value = home.join('\n');
+      if (away.length) f.elements['awayLineup'].value = away.join('\n');
+    }
+    }
   } catch (e) { /* détails partiels : on garde ce qu'on a */ }
   // Couleurs, entraîneurs, stade de repli via la base de référence locale
   const m = { homeName: f.elements['homeName'].value, awayName: f.elements['awayName'].value };
@@ -821,7 +885,7 @@ function openForm(id) {
   if (id) fillForm(matches.find(m => m.id === id));
   switchTab('identity');
   document.getElementById('matchSearchResults').innerHTML = '';
-  ['matchSearchInput', 'matchSearchDate', 'matchSearchFrom', 'matchSearchTo'].forEach(id => {
+  ['matchSearchInput', 'matchSearchDate', 'matchSearchFrom', 'matchSearchTo', 'matchSearchSeason'].forEach(id => {
     const el = document.getElementById(id); if (el) el.value = '';
   });
   const cs = document.getElementById('matchSearchComp'); if (cs) cs.value = '';
@@ -998,6 +1062,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const compSel = document.getElementById('matchSearchComp');
   if (compSel) compSel.innerHTML = '<option value="">Toutes les compétitions</option>'
     + TSDB_LEAGUES.map(l => '<option value="' + l.id + '">' + esc(l.label) + '</option>').join('');
+  const seasonSel = document.getElementById('matchSearchSeason');
+  if (seasonSel) {
+    const yNow = new Date().getFullYear();
+    let opts = '<option value="">Saison auto (date ou en cours)</option>';
+    for (let y = yNow; y >= 2012; y--) opts += '<option value="' + y + '">' + y + '-' + (y + 1) + '</option>';
+    seasonSel.innerHTML = opts;
+  }
+  const keyInput = document.getElementById('matchSearchApiKey');
+  if (keyInput) {
+    keyInput.value = localStorage.getItem('fd_api_key') || '';
+    keyInput.addEventListener('change', () => localStorage.setItem('fd_api_key', keyInput.value.trim()));
+  }
   document.getElementById('matchForm').addEventListener('submit', saveForm);
   document.getElementById('addEventBtn').addEventListener('click', () => {
     document.getElementById('eventsContainer').appendChild(eventRow(null, 0));

@@ -222,6 +222,14 @@
                 class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
                 <option value="">Toutes les compétitions</option>
               </select>
+              <select id="matchSearchSeason"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+                <option value="">Saison auto (date ou en cours)</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-1 gap-2">
+              <input id="matchSearchApiKey" type="password" placeholder="Clé API football-data.org (gratuite, facultative) — permet l'historique (ex: 2019). Obtenir sur football-data.org"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
               <div>
