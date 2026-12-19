@@ -12,6 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="Carnet de Stade">
   <link rel="apple-touch-icon" href="icon-192.png">
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.4/package/dist/xlsx.full.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -33,6 +34,7 @@
       <div class="flex items-center gap-1 bg-[var(--bg-app)] p-1 rounded-xl border border-[var(--border-card)]">
         <button data-nav="dashboard" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">📊 Dashboard</button>
         <button data-nav="matches" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">🏟️ Mes Matchs</button>
+        <button data-nav="stats" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">📈 Mes Stats</button>
         <button data-nav="sheet" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">📄 Fiche A4</button>
       </div>
 
@@ -105,10 +107,16 @@
           <h2 class="text-xl sm:text-2xl font-black tracking-tight">Mes Matchs</h2>
           <p class="text-xs text-muted mt-0.5"><span id="filteredCount">0</span> match(s) affiché(s)</p>
         </div>
-        <button id="printAllFromListBtn" type="button"
-          class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-accent-soft text-accent border border-[var(--accent)]/40 transition flex items-center gap-1.5">
-          📚 Imprimer tout le carnet (A4)
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="px-3.5 py-2 rounded-xl text-xs font-extrabold border border-[var(--border-card)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition flex items-center gap-1.5 cursor-pointer">
+            📥 Importer Excel (batch)
+            <input id="importExcelInput" type="file" accept=".xlsx,.xls,.csv" class="hidden">
+          </label>
+          <button id="printAllFromListBtn" type="button"
+            class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-accent-soft text-accent border border-[var(--accent)]/40 transition flex items-center gap-1.5">
+            📚 Imprimer tout le carnet (A4)
+          </button>
+        </div>
       </div>
 
       <div class="ui-card p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -131,7 +139,26 @@
       <div id="matchesGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
     </section>
 
-    <!-- VUE 3 : FICHE A4 -->
+    <!-- VUE 3 : MES STATISTIQUES PERSONNELLES -->
+    <section id="viewStats" class="hidden space-y-5">
+      <div>
+        <h2 class="text-xl sm:text-2xl font-black tracking-tight">📈 Mes statistiques</h2>
+        <p class="text-xs text-muted mt-0.5">Ton bilan de spectateur, calculé sur tous tes matchs enregistrés.</p>
+      </div>
+      <div id="statsKpiGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"></div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">📅 Matchs par saison</h3><div id="statsByYear" class="space-y-2.5"></div></div>
+        <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🏆 Par compétition</h3><div id="statsByComp" class="space-y-2.5"></div></div>
+        <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🏟️ Par stade</h3><div id="statsByStadium" class="space-y-2.5"></div></div>
+        <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">⭐ Répartition de tes notes</h3><div id="statsByRating" class="space-y-2.5"></div></div>
+      </div>
+      <div class="ui-card p-5">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🕒 Tes 5 derniers matchs</h3>
+        <div id="statsRecent" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- VUE 4 : FICHE A4 -->
     <section id="viewSheet" class="hidden space-y-4">
       <div class="no-print ui-card p-3 flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
@@ -186,6 +213,14 @@
 
         <!-- ONGLET 1 : IDENTITÉ -->
         <div data-tab-panel="identity" class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-[11px] text-muted">Saisis les noms des équipes puis lance l'auto-complétion, ou importe un fichier Excel en batch depuis la vue « Mes Matchs ».</p>
+            <button type="button" id="autoCompleteBtn"
+              class="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-accent-soft text-accent border border-[var(--accent)]/40 hover:opacity-90 transition flex items-center gap-1.5">
+              🔎 Auto-compléter (sources officielles)
+            </button>
+          </div>
+          <div id="autoCompleteResult" class="hidden text-[11px]"></div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block text-[11px] font-bold text-muted mb-1">Compétition *</label>
@@ -435,6 +470,7 @@
     </div>
   </div>
 
+  <script src="reference-data.js"></script>
   <script src="app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {

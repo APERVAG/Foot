@@ -62,14 +62,15 @@ function updateThemeLabel() {
 /* ---------- Navigation ---------- */
 function switchView(view) {
   currentView = view;
-  document.getElementById('viewDashboard').classList.toggle('hidden', view !== 'dashboard');
-  document.getElementById('viewMatches').classList.toggle('hidden', view !== 'matches');
-  document.getElementById('viewSheet').classList.toggle('hidden', view !== 'sheet');
+  ['Dashboard', 'Matches', 'Stats', 'Sheet'].forEach(v => {
+    document.getElementById('view' + v).classList.toggle('hidden', v.toLowerCase() !== view);
+  });
   document.querySelectorAll('.nav-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.nav === view);
   });
   if (view === 'dashboard') renderDashboard();
   if (view === 'matches') renderMatchesList();
+  if (view === 'stats') renderStats();
   if (view === 'sheet') renderSheetView();
 }
 
@@ -98,7 +99,6 @@ function renderDashboard() {
     </div>
   `).join('');
 
-  // Équipes les plus vues
   const teamCounts = {};
   matches.forEach(m => {
     if (m.homeName) teamCounts[m.homeName] = (teamCounts[m.homeName] || 0) + 1;
@@ -115,7 +115,6 @@ function renderDashboard() {
     </div>
   `).join('') : '<p class="text-xs text-muted">Aucun match enregistré.</p>';
 
-  // Stades & compétitions
   const stadCounts = {};
   matches.forEach(m => { if (m.stadium) stadCounts[m.stadium] = (stadCounts[m.stadium] || 0) + 1; });
   const topStads = Object.entries(stadCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
@@ -137,7 +136,6 @@ function renderDashboard() {
   ).join('') + '</div>' : '';
   document.getElementById('topStadiumsList').innerHTML = stadHtml || '<p class="text-xs text-muted">Aucune donnée.</p>';
 
-  // Meilleur match (note la plus haute, puis plus de buts)
   const best = [...matches].filter(m => m.rating).sort((a, b) => {
     const diff = num(b.rating) - num(a.rating);
     if (diff !== 0) return diff;
@@ -150,6 +148,74 @@ function renderDashboard() {
       <div class="text-accent text-sm font-extrabold mt-1">⭐ ${esc(best.rating)}/10</div>
     </div>
   ` : '<p class="text-xs text-muted">Ajoute une note à tes matchs pour voir le meilleur.</p>';
+}
+
+/* ============================================================
+   MES STATISTIQUES
+   ============================================================ */
+function renderStats() {
+  const total = matches.length;
+  const totalGoals = matches.reduce((s, m) => s + num(m.homeScore) + num(m.awayScore), 0);
+  const rated = matches.filter(m => m.rating);
+  const avgRating = rated.length ? (rated.reduce((s, m) => s + num(m.rating), 0) / rated.length).toFixed(1) : '—';
+  const stadiums = new Set(matches.map(m => m.stadium).filter(Boolean)).size;
+  const seasons = new Set(matches.map(m => (m.date || '').slice(0, 4)).filter(Boolean)).size;
+
+  document.getElementById('statsKpiGrid').innerHTML = [
+    { label: 'Matchs vécus', val: total, icon: '⚽' },
+    { label: 'Buts vus', val: totalGoals, icon: '🥅' },
+    { label: 'Buts / match (moy.)', val: total ? (totalGoals / total).toFixed(1) : '0', icon: '📊' },
+    { label: 'Note moyenne', val: avgRating, icon: '⭐' },
+  ].map(k => `
+    <div class="ui-card p-4 sm:p-5 flex items-center gap-3">
+      <div class="w-11 h-11 rounded-xl bg-accent-soft flex items-center justify-center text-2xl shrink-0">${k.icon}</div>
+      <div>
+        <div class="text-2xl sm:text-3xl font-black leading-none">${k.val}</div>
+        <div class="text-[11px] text-muted mt-1 font-semibold">${k.label}</div>
+      </div>
+    </div>
+  `).join('');
+
+  const barChart = (elId, entries, labelFn) => {
+    const el = document.getElementById(elId);
+    if (!entries.length) { el.innerHTML = '<p class="text-xs text-muted">Aucune donnée.</p>'; return; }
+    const max = entries[0][1];
+    el.innerHTML = entries.map(([k, v]) => `
+      <div>
+        <div class="flex justify-between text-xs font-semibold mb-1">
+          <span class="truncate pr-2">${labelFn ? labelFn(k) : esc(k)}</span><span class="text-muted shrink-0">${v}</span>
+        </div>
+        <div class="hbar"><div style="width:${Math.max(4, (v / max) * 100)}%"></div></div>
+      </div>
+    `).join('');
+  };
+
+  const byYear = {};
+  matches.forEach(m => { const y = (m.date || '').slice(0, 4); if (y) byYear[y] = (byYear[y] || 0) + 1; });
+  barChart('statsByYear', Object.entries(byYear).sort(), y => 'Saison ' + y);
+
+  const byComp = {};
+  matches.forEach(m => { const c = m.competition || 'Match amical'; byComp[c] = (byComp[c] || 0) + 1; });
+  barChart('statsByComp', Object.entries(byComp).sort((a, b) => b[1] - a[1]).slice(0, 8));
+
+  const byStad = {};
+  matches.forEach(m => { if (m.stadium) byStad[m.stadium] = (byStad[m.stadium] || 0) + 1; });
+  barChart('statsByStadium', Object.entries(byStad).sort((a, b) => b[1] - a[1]).slice(0, 8));
+
+  const byRating = {};
+  rated.forEach(m => { const r = Math.round(num(m.rating)); byRating[r] = (byRating[r] || 0) + 1; });
+  barChart('statsByRating', Object.entries(byRating).sort((a, b) => parseInt(a[0]) - parseInt(b[0])), r => '⭐ ' + r + '/10');
+
+  const recent = matches.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 5);
+  document.getElementById('statsRecent').innerHTML = recent.length ? recent.map(m => `
+    <div class="flex items-center justify-between gap-2 text-xs border-b border-[var(--border-card)] pb-2 last:border-0">
+      <div class="min-w-0">
+        <span class="font-bold">${esc(m.homeName)} ${esc(m.homeScore)} - ${esc(m.awayScore)} ${esc(m.awayName)}</span>
+        <span class="text-muted block text-[10px]">${esc(m.competition || '')} • ${fmtDate(m.date)}</span>
+      </div>
+      ${m.rating ? `<span class="text-accent font-extrabold shrink-0">⭐ ${esc(m.rating)}/10</span>` : ''}
+    </div>
+  `).join('') : '<p class="text-xs text-muted">Aucun match enregistré.</p>';
 }
 
 /* ============================================================
@@ -203,7 +269,7 @@ function renderMatchesList() {
         <button onclick="event.stopPropagation();openForm('${m.id}')" class="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border border-[var(--border-card)] hover:border-[var(--accent)] transition">✏️ Modifier</button>
       </div>
     </div>
-  `).join('') : '<div class="col-span-full ui-card p-8 text-center text-muted text-sm">Aucun match trouvé. <button onclick="openForm(null)" class="text-accent font-bold underline">Ajouter un match</button></div>';
+  `).join('') : '<div class="col-span-full ui-card p-8 text-center text-muted text-sm">Aucun match trouvé. <button onclick="openForm(null)" class="text-accent font-bold underline">Ajouter un match</button> ou <label class="text-accent font-bold underline cursor-pointer">importer un Excel<input id="importExcelInput2" type="file" accept=".xlsx,.xls,.csv" class="hidden"></label></div>';
 }
 
 function populateFilters() {
@@ -220,7 +286,148 @@ function populateFilters() {
 }
 
 /* ============================================================
-   FICHE A4 (style FotMob)
+   IMPORT EXCEL (BATCH)
+   ============================================================ */
+const EXCEL_MAP = {
+  date: ['date', 'jour'], time: ['heure', 'horaire'], competition: ['competition', 'compétition', 'competition'],
+  round: ['journee', 'journée', 'phase', 'round'], referee: ['arbitre', 'referee'], weather: ['meteo', 'météo', 'weather'],
+  homeName: ['equipe domicile', 'équipe domicile', 'domicile', 'home', 'home team', 'equipe 1'],
+  homeScore: ['score domicile', 'score dom', 'home score', 'but domicile'], homeHt: ['mt domicile', 'mi-temps domicile', 'ht home'],
+  homeCoach: ['entraineur domicile', 'coach domicile', 'coach home', 'entraineur 1'],
+  awayName: ['equipe exterieur', 'équipe extérieur', 'exterieur', 'extérieur', 'away', 'away team', 'equipe 2'],
+  awayScore: ['score exterieur', 'score ext', 'away score', 'but exterieur'], awayHt: ['mt exterieur', 'mi-temps exterieur', 'ht away'],
+  awayCoach: ['entraineur exterieur', 'coach exterieur', 'coach away', 'entraineur 2'],
+  stadium: ['stade', 'stadium'], city: ['ville', 'city'], attendance: ['affluence', 'spectateurs'],
+  stand: ['tribune', 'stand'], seat: ['place', 'siège', 'siege'], ticketPrice: ['billet', 'prix billet', 'prix', 'ticket'],
+  homeLineup: ['compo domicile', 'composition domicile', 'lineup home', 'titulaires domicile'],
+  awayLineup: ['compo exterieur', 'composition exterieur', 'lineup away', 'titulaires exterieur'],
+  homeSubs: ['remplacants domicile', 'subs home'], awaySubs: ['remplacants exterieur', 'subs away'],
+  rating: ['note', 'rating'], notes: ['notes', 'commentaire'],
+  statPossHome: ['possession dom', 'poss dom'], statPossAway: ['possession ext', 'poss ext'],
+  statShotsHome: ['tirs dom', 'shots home'], statShotsAway: ['tirs ext', 'shots away'],
+  statSotHome: ['tirs cadres dom', 'sot home'], statSotAway: ['tirs cadres ext', 'sot away'],
+  statCornersHome: ['corners dom'], statCornersAway: ['corners ext'],
+  statFoulsHome: ['fautes dom'], statFoulsAway: ['fautes ext'],
+  statOffsidesHome: ['hors-jeux dom'], statOffsidesAway: ['hors-jeux ext'],
+};
+
+function importExcelFile(file) {
+  if (typeof XLSX === 'undefined') { alert('Librairie Excel non chargée (connexion requise).'); return; }
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const wb = XLSX.read(e.target.result, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+      if (!rows.length) { alert('Aucune ligne trouvée dans le fichier.'); return; }
+      const headers = Object.keys(rows[0]);
+      const norm = h => (h || '').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+      const colFor = (field) => headers.find(h => EXCEL_MAP[field].map(normalizeStr).includes(norm(h)));
+      let count = 0;
+      rows.forEach(r => {
+        const home = (colFor('homeName') && String(r[colFor('homeName')]).trim());
+        const away = (colFor('awayName') && String(r[colFor('awayName')]).trim());
+        if (!home && !away) return;
+        const g = f => { const c = colFor(f); return c ? String(r[c]).trim() : ''; };
+        const lineupJoin = f => { const c = colFor(f); return c ? String(r[c]).replace(/[,;]/g, '\n').trim() : ''; };
+        const m = {
+          id: uid(),
+          date: g('date'), time: g('time'), competition: g('competition'), round: g('round'),
+          referee: g('referee'), weather: g('weather'),
+          homeName: home || 'Domicile', homeScore: g('homeScore') || '0', homeHt: g('homeHt') || '0',
+          homeCoach: g('homeCoach'), homeColor: '#60df70',
+          awayName: away || 'Extérieur', awayScore: g('awayScore') || '0', awayHt: g('awayHt') || '0',
+          awayCoach: g('awayCoach'), awayColor: '#64748b',
+          stadium: g('stadium'), city: g('city'), attendance: g('attendance'),
+          stand: g('stand'), seat: g('seat'), ticketPrice: g('ticketPrice'),
+          homeLineup: lineupJoin('homeLineup'), awayLineup: lineupJoin('awayLineup'),
+          homeSubs: lineupJoin('homeSubs'), awaySubs: lineupJoin('awaySubs'),
+          events: [],
+          statPossHome: g('statPossHome') || '50', statPossAway: g('statPossAway') || '50',
+          statShotsHome: g('statShotsHome') || '0', statShotsAway: g('statShotsAway') || '0',
+          statSotHome: g('statSotHome') || '0', statSotAway: g('statSotAway') || '0',
+          statCornersHome: g('statCornersHome') || '0', statCornersAway: g('statCornersAway') || '0',
+          statFoulsHome: g('statFoulsHome') || '0', statFoulsAway: g('statFoulsAway') || '0',
+          statOffsidesHome: g('statOffsidesHome') || '0', statOffsidesAway: g('statOffsidesAway') || '0',
+          rating: g('rating'), notes: g('notes'),
+        };
+        // Auto-complétion depuis la base de référence
+        autoCompleteMatch(m);
+        matches.push(m);
+        count++;
+      });
+      saveMatches();
+      if (count) currentSheetId = matches[matches.length - 1].id;
+      alert(count + ' match(s) importé(s) et auto-complétés.');
+      renderDashboard(); renderMatchesList(); renderSheetView(); renderStats();
+    } catch (err) {
+      alert('Erreur de lecture du fichier : ' + err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/* ============================================================
+   AUTO-COMPLÉTION (base de référence + sources officielles)
+   ============================================================ */
+function autoCompleteMatch(m) {
+  const home = findTeam(m.homeName);
+  const away = findTeam(m.awayName);
+  if (home) {
+    m.homeColor = home.color;
+    m.homeCoach = m.homeCoach || home.coach;
+    if (!m.stadium) { m.stadium = home.stadium; m.city = m.city || home.city; }
+    m._homeSource = home.site;
+  }
+  if (away) {
+    m.awayColor = away.color;
+    m.awayCoach = m.awayCoach || away.coach;
+    m._awaySource = away.site;
+  }
+  if (!m.competition && home && away) {
+    const l1 = REFERENCE.teams.slice(0, 18);
+    if (l1.includes(home) && l1.includes(away)) m.competition = 'Ligue 1';
+  }
+  return { home, away };
+}
+
+function autoCompleteForm() {
+  const f = document.getElementById('matchForm');
+  const m = {
+    homeName: f.elements['homeName'].value.trim(),
+    awayName: f.elements['awayName'].value.trim(),
+    competition: f.elements['competition'].value.trim(),
+  };
+  const { home, away } = autoCompleteMatch(m);
+  const res = document.getElementById('autoCompleteResult');
+  res.classList.remove('hidden');
+  let html = '';
+  if (home) {
+    f.elements['homeColor'].value = home.color;
+    if (!f.elements['homeCoach'].value) f.elements['homeCoach'].value = home.coach;
+    if (!f.elements['stadium'].value) f.elements['stadium'].value = home.stadium;
+    if (!f.elements['city'].value) f.elements['city'].value = home.city;
+    html += `<div>🏠 <b>${esc(home.name)}</b> : stade ${esc(home.stadium)} (${esc(home.city)}), coach ${esc(home.coach)} — <a class="text-accent underline" href="${home.site}" target="_blank" rel="noopener">site officiel ↗</a></div>`;
+  } else if (m.homeName) {
+    html += `<div>🏠 « ${esc(m.homeName)} » non trouvé dans la base — <a class="text-accent underline" href="https://www.lequipe.fr/recherche?q=${encodeURIComponent(m.homeName)}" target="_blank" rel="noopener">chercher sur L'Équipe ↗</a></div>`;
+  }
+  if (away) {
+    f.elements['awayColor'].value = away.color;
+    if (!f.elements['awayCoach'].value) f.elements['awayCoach'].value = away.coach;
+    html += `<div>🚌 <b>${esc(away.name)}</b> : coach ${esc(away.coach)} — <a class="text-accent underline" href="${away.site}" target="_blank" rel="noopener">site officiel ↗</a></div>`;
+  } else if (m.awayName) {
+    html += `<div>🚌 « ${esc(m.awayName)} » non trouvé — <a class="text-accent underline" href="https://www.lequipe.fr/recherche?q=${encodeURIComponent(m.awayName)}" target="_blank" rel="noopener">chercher sur L'Équipe ↗</a></div>`;
+  }
+  if (!m.competition && home && away) {
+    f.elements['competition'].value = 'Ligue 1';
+    html += `<div>🏆 Compétition proposée : <b>Ligue 1</b> — <a class="text-accent underline" href="https://www.ligue1.fr" target="_blank" rel="noopener">ligue1.fr ↗</a></div>`;
+  }
+  html += `<div class="mt-1 text-muted">Sources : <a class="text-accent underline" href="https://www.lequipe.fr/Football/" target="_blank" rel="noopener">L'Équipe ↗</a> · <a class="text-accent underline" href="https://www.fff.fr" target="_blank" rel="noopener">FFF ↗</a> · <a class="text-accent underline" href="https://www.ligue1.fr" target="_blank" rel="noopener">LFP ↗</a> · <a class="text-accent underline" href="https://www.uefa.com" target="_blank" rel="noopener">UEFA ↗</a></div>`;
+  res.innerHTML = html;
+}
+
+/* ============================================================
+   FICHE A4 + TERRAIN HORIZONTAL
    ============================================================ */
 function renderSheetView() {
   const sel = document.getElementById('sheetMatchSelect');
@@ -239,8 +446,60 @@ function renderActiveSheet() {
   container.innerHTML = buildA4Sheet(m);
 }
 
+/* Positions des joueurs sur le terrain (coordonnées en % du conteneur) */
+function lineupPositions(formation, side) {
+  const parts = (formation || '4-3-3').split('-').map(Number);
+  const lines = parts.length === 4 ? parts : [1, 4, 3, 3];
+  const pos = [];
+  const xFor = (lineIdx) => side === 'home' ? 7 + lineIdx * 13.5 : 93 - lineIdx * 13.5;
+  lines.forEach((count, li) => {
+    for (let j = 0; j < count; j++) {
+      const spread = Math.min(72 / Math.max(count, 1), 20);
+      const y = 50 + (j - (count - 1) / 2) * spread;
+      pos.push({ x: xFor(li), y: Math.max(6, Math.min(94, y)) });
+    }
+  });
+  return pos;
+}
+
+function shortName(p) {
+  const parts = String(p || '').trim().split(/\s+/);
+  return parts.length > 1 ? parts[parts.length - 1] : parts[0] || '?';
+}
+
+function buildPitch(m) {
+  const homeXI = (m.homeLineup || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const awayXI = (m.awayLineup || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const homePos = lineupPositions(m.homeFormation, 'home');
+  const awayPos = lineupPositions(m.awayFormation, 'away');
+  const player = (name, i, pos, color) => `
+    <div class="pitch-player" style="left:${pos.x}%;top:${pos.y}%">
+      <div class="pitch-dot" style="background:${color}">${i + 1}</div>
+      <div class="pitch-name">${esc(shortName(name))}</div>
+    </div>`;
+  return `
+  <div class="fm-card">
+    <div class="flex items-center justify-between mb-2">
+      <div class="text-[9px] font-extrabold" style="color:${m.homeColor || '#60df70'}">${esc(m.homeName)} — ${esc(m.homeFormation || '4-3-3')}</div>
+      <div class="text-[9px] font-extrabold" style="color:${m.awayColor || '#94a3b8'}">— ${esc(m.awayFormation || '4-3-3')} ${esc(m.awayName)}</div>
+    </div>
+    <div class="pitch">
+      <div class="pitch-line pitch-mid"></div>
+      <div class="pitch-line pitch-circle"></div>
+      <div class="pitch-spot"></div>
+      <div class="pitch-line pitch-box left"></div>
+      <div class="pitch-line pitch-box right"></div>
+      <div class="pitch-line pitch-box6 left"></div>
+      <div class="pitch-line pitch-box6 right"></div>
+      <div class="pitch-line pitch-arc"></div>
+      <div class="pitch-line pitch-arc right"></div>
+      ${homeXI.slice(0, 11).map((p, i) => player(p, i, homePos[i] || { x: 20, y: 50 }, m.homeColor || '#60df70')).join('')}
+      ${awayXI.slice(0, 11).map((p, i) => player(p, i, awayPos[i] || { x: 80, y: 50 }, m.awayColor || '#94a3b8')).join('')}
+    </div>
+  </div>`;
+}
+
 function buildA4Sheet(m) {
-  const homeGoals = num(m.homeScore), awayGoals = num(m.awayScore);
   const events = (m.events || []).slice().sort((a, b) => num(a.minute) - num(b.minute));
   const homeXI = (m.homeLineup || '').split('\n').map(s => s.trim()).filter(Boolean);
   const awayXI = (m.awayLineup || '').split('\n').map(s => s.trim()).filter(Boolean);
@@ -258,7 +517,6 @@ function buildA4Sheet(m) {
 
   return `
   <div class="a4-sheet">
-    <!-- En-tête compétition -->
     <div class="fm-card flex items-center justify-between">
       <div>
         <div class="text-[9px] font-bold text-muted uppercase tracking-widest">${esc(m.competition || 'Match amical')}${m.round ? ' • ' + esc(m.round) : ''}</div>
@@ -267,7 +525,6 @@ function buildA4Sheet(m) {
       ${m.rating ? `<div class="text-right"><div class="text-lg font-black text-accent">${esc(m.rating)}<span class="text-xs text-muted">/10</span></div><div class="text-[8px] text-muted uppercase">Ma note</div></div>` : ''}
     </div>
 
-    <!-- Scoreboard -->
     <div class="fm-card flex items-center justify-between gap-3 py-3">
       <div class="flex items-center gap-2 flex-1 min-w-0">
         <span class="w-4 h-4 rounded-full shrink-0" style="background:${m.homeColor || '#60df70'}"></span>
@@ -283,7 +540,6 @@ function buildA4Sheet(m) {
       </div>
     </div>
 
-    <!-- Infos stade & arbitre -->
     <div class="grid grid-cols-2 gap-2">
       <div class="fm-card">
         <div class="text-[8px] font-bold text-muted uppercase tracking-wider mb-1">🏟️ Stade</div>
@@ -298,7 +554,8 @@ function buildA4Sheet(m) {
       </div>
     </div>
 
-    <!-- Compositions -->
+    ${buildPitch(m)}
+
     <div class="grid grid-cols-2 gap-2">
       <div class="fm-card">
         <div class="text-[8px] font-bold uppercase tracking-wider mb-1.5" style="color:${m.homeColor || 'var(--accent)'}">${esc(m.homeName)} — ${esc(m.homeFormation || '4-3-3')}</div>
@@ -318,7 +575,6 @@ function buildA4Sheet(m) {
       </div>
     </div>
 
-    <!-- Fil du match -->
     ${events.length ? `
     <div class="fm-card">
       <div class="text-[8px] font-bold text-muted uppercase tracking-wider mb-2">⏱️ Fil du match</div>
@@ -334,7 +590,6 @@ function buildA4Sheet(m) {
       </div>
     </div>` : ''}
 
-    <!-- Statistiques -->
     <div class="fm-card">
       <div class="text-[8px] font-bold text-muted uppercase tracking-wider mb-2">📊 Statistiques</div>
       <div class="space-y-2">
@@ -356,14 +611,12 @@ function buildA4Sheet(m) {
       </div>
     </div>
 
-    <!-- Notes -->
     ${m.notes ? `
     <div class="fm-card flex-1">
       <div class="text-[8px] font-bold text-muted uppercase tracking-wider mb-1.5">📝 Mes notes</div>
       <div class="text-[10px] leading-relaxed">${esc(m.notes).replace(/\n/g, '<br>')}</div>
     </div>` : ''}
 
-    <!-- Footer -->
     <div class="text-center text-[7px] text-muted pt-1">Mon Carnet de Stade — Fiche générée le ${new Date().toLocaleDateString('fr-FR')}</div>
   </div>`;
 }
@@ -386,11 +639,12 @@ function openForm(id) {
   const modal = document.getElementById('matchFormModal');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
-  document.getElementById('formModalTitle').textContent = id ? 'Modifier le match' : 'Nouveau match';
+  document.getElementById('formModalTitle').textContent = id ? 'Modifier le match' : 'Nouveau match (ajout individuel)';
   document.getElementById('deleteMatchBtn').classList.toggle('hidden', !id);
   resetForm();
   if (id) fillForm(matches.find(m => m.id === id));
   switchTab('identity');
+  document.getElementById('autoCompleteResult').classList.add('hidden');
   renderEventsInputs(id ? (matches.find(m => m.id === id).events || []) : []);
 }
 function closeForm() {
@@ -465,49 +719,26 @@ function saveForm(e) {
   const g = name => f.elements[name] ? f.elements[name].value.trim() : '';
   const data = {
     id: editingId || uid(),
-    competition: g('competition'),
-    round: g('round'),
-    referee: g('referee'),
-    date: g('date'),
-    time: g('time'),
-    weather: g('weather'),
-    homeName: g('homeName'),
-    homeColor: f.elements['homeColor'].value,
-    homeScore: g('homeScore') || '0',
-    homeHt: g('homeHt') || '0',
-    homeCoach: g('homeCoach'),
-    awayName: g('awayName'),
-    awayColor: f.elements['awayColor'].value,
-    awayScore: g('awayScore') || '0',
-    awayHt: g('awayHt') || '0',
-    awayCoach: g('awayCoach'),
-    stadium: g('stadium'),
-    city: g('city'),
-    attendance: g('attendance'),
-    stand: g('stand'),
-    seat: g('seat'),
-    ticketPrice: g('ticketPrice'),
+    competition: g('competition'), round: g('round'), referee: g('referee'),
+    date: g('date'), time: g('time'), weather: g('weather'),
+    homeName: g('homeName'), homeColor: f.elements['homeColor'].value,
+    homeScore: g('homeScore') || '0', homeHt: g('homeHt') || '0', homeCoach: g('homeCoach'),
+    awayName: g('awayName'), awayColor: f.elements['awayColor'].value,
+    awayScore: g('awayScore') || '0', awayHt: g('awayHt') || '0', awayCoach: g('awayCoach'),
+    stadium: g('stadium'), city: g('city'), attendance: g('attendance'),
+    stand: g('stand'), seat: g('seat'), ticketPrice: g('ticketPrice'),
     homeFormation: f.querySelector('[data-lineup-select="home"]').value,
     awayFormation: f.querySelector('[data-lineup-select="away"]').value,
-    homeLineup: g('homeLineup'),
-    awayLineup: g('awayLineup'),
-    homeSubs: g('homeSubs'),
-    awaySubs: g('awaySubs'),
+    homeLineup: g('homeLineup'), awayLineup: g('awayLineup'),
+    homeSubs: g('homeSubs'), awaySubs: g('awaySubs'),
     events: collectEvents(),
-    statPossHome: g('statPossHome') || '50',
-    statPossAway: g('statPossAway') || '50',
-    statShotsHome: g('statShotsHome') || '0',
-    statShotsAway: g('statShotsAway') || '0',
-    statSotHome: g('statSotHome') || '0',
-    statSotAway: g('statSotAway') || '0',
-    statCornersHome: g('statCornersHome') || '0',
-    statCornersAway: g('statCornersAway') || '0',
-    statFoulsHome: g('statFoulsHome') || '0',
-    statFoulsAway: g('statFoulsAway') || '0',
-    statOffsidesHome: g('statOffsidesHome') || '0',
-    statOffsidesAway: g('statOffsidesAway') || '0',
-    rating: g('rating'),
-    notes: g('notes'),
+    statPossHome: g('statPossHome') || '50', statPossAway: g('statPossAway') || '50',
+    statShotsHome: g('statShotsHome') || '0', statShotsAway: g('statShotsAway') || '0',
+    statSotHome: g('statSotHome') || '0', statSotAway: g('statSotAway') || '0',
+    statCornersHome: g('statCornersHome') || '0', statCornersAway: g('statCornersAway') || '0',
+    statFoulsHome: g('statFoulsHome') || '0', statFoulsAway: g('statFoulsAway') || '0',
+    statOffsidesHome: g('statOffsidesHome') || '0', statOffsidesAway: g('statOffsidesAway') || '0',
+    rating: g('rating'), notes: g('notes'),
   };
   if (editingId) {
     const idx = matches.findIndex(m => m.id === editingId);
@@ -518,9 +749,7 @@ function saveForm(e) {
   saveMatches();
   closeForm();
   currentSheetId = data.id;
-  renderDashboard();
-  renderMatchesList();
-  renderSheetView();
+  renderDashboard(); renderMatchesList(); renderSheetView(); renderStats();
 }
 
 function deleteMatch() {
@@ -530,9 +759,7 @@ function deleteMatch() {
   saveMatches();
   closeForm();
   if (currentSheetId === editingId) currentSheetId = matches.length ? matches[matches.length - 1].id : null;
-  renderDashboard();
-  renderMatchesList();
-  renderSheetView();
+  renderDashboard(); renderMatchesList(); renderSheetView(); renderStats();
 }
 
 /* ============================================================
@@ -555,9 +782,7 @@ function importJson(file) {
       if (Array.isArray(data)) {
         matches = data;
         saveMatches();
-        renderDashboard();
-        renderMatchesList();
-        renderSheetView();
+        renderDashboard(); renderMatchesList(); renderSheetView(); renderStats();
       } else { alert('Format JSON invalide.'); }
     } catch (e) { alert('Erreur de lecture du fichier JSON.'); }
   };
@@ -588,6 +813,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('closeFormModalBtn').addEventListener('click', closeForm);
   document.getElementById('cancelFormBtn').addEventListener('click', closeForm);
   document.getElementById('deleteMatchBtn').addEventListener('click', deleteMatch);
+  document.getElementById('autoCompleteBtn').addEventListener('click', autoCompleteForm);
   document.getElementById('matchForm').addEventListener('submit', saveForm);
   document.getElementById('addEventBtn').addEventListener('click', () => {
     document.getElementById('eventsContainer').appendChild(eventRow(null, 0));
@@ -595,6 +821,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('exportJsonBtn').addEventListener('click', exportJson);
   document.getElementById('importJsonInput').addEventListener('change', e => {
     if (e.target.files[0]) importJson(e.target.files[0]);
+    e.target.value = '';
+  });
+  document.getElementById('importExcelInput').addEventListener('change', e => {
+    if (e.target.files[0]) importExcelFile(e.target.files[0]);
     e.target.value = '';
   });
   document.getElementById('printAllFromDashBtn').addEventListener('click', printAll);
@@ -611,7 +841,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => switchView(b.dataset.nav)));
   document.querySelectorAll('.form-tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
-  // Données de démonstration si aucun match
   if (!matches.length) {
     matches = [demoMatch()];
     saveMatches();
@@ -624,7 +853,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function demoMatch() {
   return {
     id: uid(),
-    competition: 'Ligue 1 Uber Eats',
+    competition: 'Ligue 1',
     round: 'Journée 26 • Le Classique',
     referee: 'Clément Turpin',
     date: '2025-03-16',
@@ -658,21 +887,15 @@ function demoMatch() {
       { minute: '58', type: 'yellow', player: 'Leonardo Balerdi', team: 'away', detail: 'Tacle par derrière' },
       { minute: '67', type: 'sub', player: 'Désiré Doué → Lee Kang-in', team: 'home', detail: '' },
       { minute: '74', type: 'goal', player: 'Bradley Barcola', team: 'home', detail: 'Tête sur corner' },
-      { minute: '82', type: 'goal', player: 'Vitinha', team: 'home', detail: ' reprise de volée' },
+      { minute: '82', type: 'goal', player: 'Vitinha', team: 'home', detail: 'Reprise de volée' },
       { minute: '89', type: 'red', player: 'Chancel Mbemba', team: 'away', detail: 'Second jaune' },
     ],
-    statPossHome: '58',
-    statPossAway: '42',
-    statShotsHome: '18',
-    statShotsAway: '9',
-    statSotHome: '7',
-    statSotAway: '4',
-    statCornersHome: '8',
-    statCornersAway: '3',
-    statFoulsHome: '9',
-    statFoulsAway: '14',
-    statOffsidesHome: '2',
-    statOffsidesAway: '3',
+    statPossHome: '58', statPossAway: '42',
+    statShotsHome: '18', statShotsAway: '9',
+    statSotHome: '7', statSotAway: '4',
+    statCornersHome: '8', statCornersAway: '3',
+    statFoulsHome: '9', statFoulsAway: '14',
+    statOffsidesHome: '2', statOffsidesAway: '3',
     rating: '9',
     notes: 'Ambiance électrique au Virage Boulogne. Le but de Barcola sur corner a fait trembler tout le stade. Dembélé encore décisif. Match référence de la saison !',
   };
