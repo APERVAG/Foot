@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mon Carnet de Stade — Style FotMob</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="antialiased">
+
+  <!-- BARRE DE NAVIGATION SUPÉRIEURE -->
+  <nav class="no-print sticky top-0 z-40 border-b border-[var(--border-card)] bg-[var(--bg-panel)]/95 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 cursor-pointer" onclick="switchView('dashboard')">
+        <div class="w-9 h-9 rounded-xl bg-accent-soft border border-[var(--accent)]/40 flex items-center justify-center text-lg">⚽</div>
+        <div>
+          <h1 class="text-sm sm:text-base font-black tracking-tight leading-none">Mon Carnet de Stade</h1>
+          <p class="text-[11px] text-muted mt-0.5">Archive &amp; Fiches A4 • Style FotMob</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1 bg-[var(--bg-app)] p-1 rounded-xl border border-[var(--border-card)]">
+        <button data-nav="dashboard" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">📊 Dashboard</button>
+        <button data-nav="matches" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">🏟️ Mes Matchs</button>
+        <button data-nav="sheet" class="nav-btn px-3 py-1.5 rounded-lg text-xs font-bold transition">📄 Fiche A4</button>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="themeToggleBtn" type="button" title="Basculer Mode Sombre / Clair"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border-card)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition flex items-center gap-1.5">
+          <span id="themeIcon">☀️</span>
+          <span id="themeText" class="hidden sm:inline">Clair</span>
+        </button>
+        <button id="openFormNewBtn" type="button"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-[#60df70] hover:bg-[#4ec95d] text-black transition shadow-sm flex items-center gap-1.5">
+          <span>＋</span> Nouveau match
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main id="mainContent" class="max-w-7xl mx-auto px-4 py-6">
+
+    <!-- VUE 1 : DASHBOARD -->
+    <section id="viewDashboard" class="space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-xl sm:text-2xl font-black tracking-tight">Tableau de bord</h2>
+          <p class="text-xs text-muted mt-0.5">Toutes tes statistiques cumulées au stade.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="exportJsonBtn" type="button"
+            class="px-3 py-2 rounded-xl text-xs font-bold border border-[var(--border-card)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition flex items-center gap-1.5">
+            ⬇️ Exporter JSON
+          </button>
+          <label class="px-3 py-2 rounded-xl text-xs font-bold border border-[var(--border-card)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition flex items-center gap-1.5 cursor-pointer">
+            ⬆️ Importer JSON
+            <input id="importJsonInput" type="file" accept="application/json" class="hidden">
+          </label>
+          <button id="printAllFromDashBtn" type="button"
+            class="px-3 py-2 rounded-xl text-xs font-extrabold bg-accent-soft text-accent border border-[var(--accent)]/40 hover:opacity-90 transition flex items-center gap-1.5">
+            📚 Imprimer tout le carnet (A4)
+          </button>
+        </div>
+      </div>
+
+      <div id="kpiGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="ui-card p-5 lg:col-span-5">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🔥 Équipes les plus vues</h3>
+          <div id="topTeamsList" class="space-y-3"></div>
+        </div>
+        <div class="ui-card p-5 lg:col-span-4">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🏟️ Stades &amp; Compétitions</h3>
+          <div id="topStadiumsList" class="space-y-3"></div>
+        </div>
+        <div class="ui-card p-5 lg:col-span-3 flex flex-col justify-between gap-4">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-3">🏆 Meilleur match</h3>
+            <div id="bestMatchCard"></div>
+          </div>
+          <div class="text-[11px] text-muted border-t border-[var(--border-card)] pt-3">
+            Sauvegarde automatique dans ton navigateur (<code class="text-accent">localStorage</code>).
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VUE 2 : MES MATCHS -->
+    <section id="viewMatches" class="hidden space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-xl sm:text-2xl font-black tracking-tight">Mes Matchs</h2>
+          <p class="text-xs text-muted mt-0.5"><span id="filteredCount">0</span> match(s) affiché(s)</p>
+        </div>
+        <button id="printAllFromListBtn" type="button"
+          class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-accent-soft text-accent border border-[var(--accent)]/40 transition flex items-center gap-1.5">
+          📚 Imprimer tout le carnet (A4)
+        </button>
+      </div>
+
+      <div class="ui-card p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <input id="searchInput" type="text" placeholder="🔍 Rechercher équipe, stade, joueur..."
+          class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+        <select id="filterCompetition"
+          class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+          <option value="">Toutes les compétitions</option>
+        </select>
+        <select id="filterTeam"
+          class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+          <option value="">Toutes les équipes</option>
+        </select>
+        <select id="filterStadium"
+          class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+          <option value="">Tous les stades</option>
+        </select>
+      </div>
+
+      <div id="matchesGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- VUE 3 : FICHE A4 -->
+    <section id="viewSheet" class="hidden space-y-4">
+      <div class="no-print ui-card p-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="text-xs text-muted font-semibold">Match :</label>
+          <select id="sheetMatchSelect"
+            class="px-3 py-1.5 rounded-lg bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-bold focus:outline-none focus:border-[var(--accent)]"></select>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="editCurrentMatchBtn" type="button"
+            class="px-3 py-1.5 rounded-lg text-xs font-bold border border-[var(--border-card)] bg-[var(--bg-app)] hover:border-[var(--accent)] transition flex items-center gap-1.5">
+            ✏️ Modifier ce match
+          </button>
+          <button id="printSingleBtn" type="button"
+            class="px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-[#60df70] hover:bg-[#4ec95d] text-black transition flex items-center gap-1.5">
+            🖨️ Imprimer cette fiche (A4)
+          </button>
+          <button id="printAllFromSheetBtn" type="button"
+            class="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-accent-soft text-accent border border-[var(--accent)]/40 transition flex items-center gap-1.5">
+            📚 Imprimer tout le carnet (A4)
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto pb-6">
+        <div id="activeSheetContainer"></div>
+      </div>
+      <div id="printAllContainer"></div>
+    </section>
+
+  </main>
+
+  <!-- MODALE : ASSISTANT DE SAISIE -->
+  <div id="matchFormModal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4">
+    <div class="w-full max-w-4xl max-h-[92vh] rounded-2xl bg-[var(--bg-panel)] border border-[var(--border-card)] shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-[var(--border-card)] flex items-center justify-between gap-2">
+        <div>
+          <h3 id="formModalTitle" class="text-base font-black">Nouveau match</h3>
+          <p class="text-[11px] text-muted">Remplis les sections pour générer automatiquement la fiche A4.</p>
+        </div>
+        <button id="closeFormModalBtn" type="button" class="w-8 h-8 rounded-lg hover:bg-white/10 text-xl leading-none flex items-center justify-center">&times;</button>
+      </div>
+
+      <div class="px-4 py-2 border-b border-[var(--border-card)] bg-[var(--bg-app)] flex items-center gap-1 overflow-x-auto">
+        <button type="button" data-tab="identity" class="form-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap">1. Identité &amp; Équipes</button>
+        <button type="button" data-tab="stadium" class="form-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap">2. Stade &amp; Place</button>
+        <button type="button" data-tab="lineups" class="form-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap">3. Compositions (11v11)</button>
+        <button type="button" data-tab="events" class="form-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap">4. Fil du match</button>
+        <button type="button" data-tab="stats" class="form-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap">5. Stats &amp; Notes</button>
+      </div>
+
+      <form id="matchForm" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+
+        <!-- ONGLET 1 : IDENTITÉ -->
+        <div data-tab-panel="identity" class="space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Compétition *</label>
+              <input name="competition" type="text" required placeholder="Ex: Ligue 1, Ligue des Champions"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Journée / Phase</label>
+              <input name="round" type="text" placeholder="Ex: Journée 26 • Le Classique"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Arbitre</label>
+              <input name="referee" type="text" placeholder="Ex: Clément Turpin"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Date</label>
+              <input name="date" type="date"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Heure</label>
+              <input name="time" type="text" placeholder="21:00"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Météo</label>
+              <input name="weather" type="text" placeholder="Ex: ☀️ 18°C ou 🌧️ 11°C"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+            <div class="ui-card p-4 space-y-3">
+              <div class="text-xs font-extrabold text-accent uppercase tracking-wider">Équipe Domicile</div>
+              <div class="grid grid-cols-3 gap-2">
+                <div class="col-span-2">
+                  <label class="block text-[10px] font-bold text-muted mb-1">Nom *</label>
+                  <input name="homeName" type="text" required placeholder="Paris SG"
+                    class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-muted mb-1">Couleur</label>
+                  <input name="homeColor" type="color" value="#004170"
+                    class="w-full h-[34px] rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] cursor-pointer p-0.5">
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[10px] font-bold text-muted mb-1">Score final</label>
+                  <input name="homeScore" type="text" value="0"
+                    class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-bold text-center">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-muted mb-1">Score mi-temps</label>
+                  <input name="homeHt" type="text" value="0"
+                    class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-bold text-center">
+                </div>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-muted mb-1">Entraîneur</label>
+                <input name="homeCoach" type="text" placeholder="Ex: Luis Enrique"
+                  class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs">
+              </div>
+            </div>
+
+            <div class="ui-card p-4 space-y-3">
+              <div class="text-xs font-extrabold text-muted uppercase tracking-wider">Équipe Extérieur</div>
+              <div class="grid grid-cols-3 gap-2">
+                <div class="col-span-2">
+                  <label class="block text-[10px] font-bold text-muted mb-1">Nom *</label>
+                  <input name="awayName" type="text" required placeholder="OM"
+                    class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-muted mb-1">Couleur</label>
+                  <input name="awayColor" type="color" value="#2FAEE0"
+                    class="w-full h-[34px] rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] cursor-pointer p-0.5">
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[10px] font-bold text-muted mb-1">Score final</label>
+                  <input name="awayScore" type="text" value="0"
+                    class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-bold text-center">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-muted mb-1">Score mi-temps</label>
+                  <input name="awayHt" type="text" value="0"
+                    class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-bold text-center">
+                </div>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-muted mb-1">Entraîneur</label>
+                <input name="awayCoach" type="text" placeholder="Ex: Roberto De Zerbi"
+                  class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ONGLET 2 : STADE & PLACE -->
+        <div data-tab-panel="stadium" class="hidden space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Stade</label>
+              <input name="stadium" type="text" placeholder="Ex: Parc des Princes"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Ville</label>
+              <input name="city" type="text" placeholder="Ex: Paris"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Affluence</label>
+              <input name="attendance" type="text" placeholder="Ex: 47 511"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Tribune</label>
+              <input name="stand" type="text" placeholder="Ex: Virage Boulogne"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Place</label>
+              <input name="seat" type="text" placeholder="Ex: Rang 12, siège 34"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-muted mb-1">Prix du billet (€)</label>
+            <input name="ticketPrice" type="text" placeholder="Ex: 65"
+              class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+          </div>
+        </div>
+
+        <!-- ONGLET 3 : COMPOSITIONS -->
+        <div data-tab-panel="lineups" class="hidden space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <label class="text-[11px] font-bold text-muted">Onze de départ — Domicile</label>
+                <select data-lineup-select="home" class="px-2 py-1 rounded-lg bg-[var(--bg-app)] border border-[var(--border-card)] text-[11px] font-bold">
+                  <option value="4-3-3">4-3-3</option>
+                  <option value="4-4-2">4-4-2</option>
+                  <option value="4-2-3-1">4-2-3-1</option>
+                  <option value="3-5-2">3-5-2</option>
+                  <option value="5-3-2">5-3-2</option>
+                  <option value="4-5-1">4-5-1</option>
+                </select>
+              </div>
+              <textarea name="homeLineup" rows="11" placeholder="Unai Simón&#10;Achraf Hakimi — Marquinhos — Willian Pacho — Nuno Mendes&#10;Vitinha — João Neves — Fabián Ruiz&#10;Ousmane Dembélé — Bradley Barcola — Désiré Doué"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"></textarea>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <label class="text-[11px] font-bold text-muted">Onze de départ — Extérieur</label>
+                <select data-lineup-select="away" class="px-2 py-1 rounded-lg bg-[var(--bg-app)] border border-[var(--border-card)] text-[11px] font-bold">
+                  <option value="4-3-3">4-3-3</option>
+                  <option value="4-4-2">4-4-2</option>
+                  <option value="4-2-3-1">4-2-3-1</option>
+                  <option value="3-5-2">3-5-2</option>
+                  <option value="5-3-2">5-3-2</option>
+                  <option value="4-5-1">4-5-1</option>
+                </select>
+              </div>
+              <textarea name="awayLineup" rows="11" placeholder="Pau López&#10;Pol Lirola — Chancel Mbemba — Leonardo Balerdi — Ulisses Garcia&#10;Valentin Carboni — Luis Henrique — Geoffrey Kondogbia&#10;Jonathan Rowe — Amine Gouiri — Luis Henrique"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"></textarea>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Remplaçants — Domicile</label>
+              <textarea name="homeSubs" rows="5" placeholder="Un joueur par ligne"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"></textarea>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-muted mb-1">Remplaçants — Extérieur</label>
+              <textarea name="awaySubs" rows="5" placeholder="Un joueur par ligne"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- ONGLET 4 : FIL DU MATCH -->
+        <div data-tab-panel="events" class="hidden space-y-4">
+          <p class="text-[11px] text-muted">Ajoute les événements marquants (buts, cartons, changements) — un par ligne, format : <code class="text-accent">minute | type | joueur | équipe | détail</code></p>
+          <div id="eventsContainer" class="space-y-2"></div>
+          <button type="button" id="addEventBtn" class="px-3 py-1.5 rounded-lg text-xs font-bold border border-[var(--border-card)] bg-[var(--bg-app)] hover:border-[var(--accent)] transition">＋ Ajouter un événement</button>
+        </div>
+
+        <!-- ONGLET 5 : STATS & NOTES -->
+        <div data-tab-panel="stats" class="hidden space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Possession — Domicile (%)</label>
+              <input name="statPossHome" type="text" value="50" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Possession — Extérieur (%)</label>
+              <input name="statPossAway" type="text" value="50" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Tirs — Domicile</label>
+              <input name="statShotsHome" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Tirs — Extérieur</label>
+              <input name="statShotsAway" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Tirs cadrés — Domicile</label>
+              <input name="statSotHome" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Tirs cadrés — Extérieur</label>
+              <input name="statSotAway" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Corners — Domicile</label>
+              <input name="statCornersHome" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Corners — Extérieur</label>
+              <input name="statCornersAway" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Fautes — Domicile</label>
+              <input name="statFoulsHome" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Fautes — Extérieur</label>
+              <input name="statFoulsAway" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Hors-jeux — Domicile</label>
+              <input name="statOffsidesHome" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+            <div><label class="block text-[11px] font-bold text-muted mb-1">Hors-jeux — Extérieur</label>
+              <input name="statOffsidesAway" type="text" value="0" class="stat-input w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center"></div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-muted mb-1">Note du match (sur 10)</label>
+            <input name="rating" type="text" placeholder="Ex: 8" class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-center font-bold">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-muted mb-1">Mes notes personnelles</label>
+            <textarea name="notes" rows="4" placeholder="Ambiance, moment préféré, anecdote..."
+              class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]"></textarea>
+          </div>
+        </div>
+
+        <!-- Boutons de soumission -->
+        <div class="flex items-center justify-between pt-3 border-t border-[var(--border-card)]">
+          <button type="button" id="deleteMatchBtn" class="hidden px-3 py-2 rounded-xl text-xs font-bold text-red-400 border border-red-400/30 hover:bg-red-400/10 transition">🗑️ Supprimer ce match</button>
+          <div class="flex items-center gap-2 ml-auto">
+            <button type="button" id="cancelFormBtn" class="px-4 py-2 rounded-xl text-xs font-bold border border-[var(--border-card)] bg-[var(--bg-app)] hover:border-[var(--accent)] transition">Annuler</button>
+            <button type="submit" id="saveMatchBtn" class="px-4 py-2 rounded-xl text-xs font-extrabold bg-[#60df70] hover:bg-[#4ec95d] text-black transition">💾 Enregistrer le match</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
