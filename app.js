@@ -2,6 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
+const APP_VERSION = '1.5.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -467,47 +468,68 @@ async function runBatches(thunks, batchSize) {
 
 async function searchRealMatches() {
   const q = normalizeStr(document.getElementById('matchSearchInput').value);
+  const compId = document.getElementById('matchSearchComp').value;
+  const singleDate = document.getElementById('matchSearchDate').value;
+  const from = document.getElementById('matchSearchFrom').value;
+  const to = document.getElementById('matchSearchTo').value;
   const box = document.getElementById('matchSearchResults');
-  if (!q) { box.innerHTML = '<p class="text-[11px] text-muted">Saisis un nom d\'équipe ou de compétition (ex: PSG, Liverpool, Ligue des Champions...).</p>'; return; }
-  box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche mondiale en cours (si tu as saisi la date : scan de tous les matchs du jour, monde entier)...</p>';
-  const dateStr = document.getElementById('matchForm').elements['date'].value;
+  if (!q && !compId && !singleDate && !from && !to) {
+    box.innerHTML = '<p class="text-[11px] text-muted">Remplis au moins un champ : texte (équipe/compé), compétition, ou une date / période.</p>';
+    return;
+  }
+  box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche en cours...</p>';
 
-  // 1) Si une date est saisie : TOUS les matchs du monde ce jour-là
   let events = [];
-  if (dateStr) {
-    try { events = events.concat(await fetchDayEvents(dateStr)); } catch (e) {}
+
+  // 1) Scan jour par jour (monde entier) : date seule, ou période du..au (max 10 jours)
+  const days = [];
+  if (singleDate) days.push(singleDate);
+  if (from) {
+    const end = to || from;
+    const d0 = new Date(from + 'T00:00:00'), d1 = new Date(end + 'T00:00:00');
+    const span = Math.min(10, Math.max(0, Math.round((d1 - d0) / 86400000)));
+    for (let i = 0; i <= span; i++) {
+      const d = new Date(d0.getTime() + i * 86400000);
+      days.push(d.toISOString().slice(0, 10));
+    }
   }
-  // 2) Ligues : celles dont le nom colle à la recherche d'abord, puis les autres
-  const qMatch = l => normalizeStr(l.label).includes(q) || q.includes(normalizeStr(l.label).split(' ')[0]);
-  const prioritized = TSDB_LEAGUES.filter(qMatch);
-  const rest = TSDB_LEAGUES.filter(l => !qMatch(l));
-  const seasons = dateStr ? [tsdbSeason(dateStr)] : [tsdbSeason('')];
-  let leagueEvents = await runBatches(prioritized.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
-  if (!dateStr || leagueEvents.length < 3) {
-    const restEvents = await runBatches(rest.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
-    leagueEvents = leagueEvents.concat(restEvents);
-  }
-  // 3) Si rien trouvé et pas de date : saison précédente
-  events = events.concat(leagueEvents);
-  if (!dateStr && !events.length) {
-    const prev = tsdbSeason((new Date().getFullYear() - 1) + '-06-01');
-    events = events.concat(await runBatches(TSDB_LEAGUES.map(l => () => fetchLeagueSeason(l, prev)), 6));
+  if (days.length) {
+    const dayEvents = await runBatches(days.map(d => () => fetchDayEvents(d)), 5);
+    events = events.concat(dayEvents);
   }
 
+  // 2) Recherche par ligue/saison
+  const refDate = singleDate || from || '';
+  const seasons = refDate ? [tsdbSeason(refDate)] : [tsdbSeason('')];
+  let leagues = TSDB_LEAGUES;
+  if (compId) leagues = TSDB_LEAGUES.filter(l => l.id === compId);
+  else if (q) {
+    const qMatch = l => normalizeStr(l.label).includes(q) || q.includes(normalizeStr(l.label).split(' ')[0]);
+    const prio = TSDB_LEAGUES.filter(qMatch);
+    if (prio.length) leagues = prio.concat(TSDB_LEAGUES.filter(l => !qMatch(l)));
+  }
+  const leagueEvents = await runBatches(leagues.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
+  events = events.concat(leagueEvents);
+  if (!refDate && !events.length) {
+    const prev = tsdbSeason((new Date().getFullYear() - 1) + '-06-01');
+    events = events.concat(await runBatches(leagues.map(l => () => fetchLeagueSeason(l, prev)), 6));
+  }
+
+  // 3) Filtres : compétition choisie + texte sur équipes/ligue
   const seen = new Set();
   const found = [];
   events.forEach(ev => {
     if (!ev.idEvent || seen.has(ev.idEvent)) return;
-    seen.add(ev.idEvent);
+    if (compId && String(ev.idLeague || (ev._league && ev._league.id)) !== String(compId)) return;
     const hn = normalizeStr(ev.strHomeTeam || '');
     const an = normalizeStr(ev.strAwayTeam || '');
     const ln = normalizeStr((ev._league && ev._league.label) || '') + ' ' + normalizeStr(ev.strLeague || '');
-    if (hn.includes(q) || an.includes(q) || q.includes(hn) || q.includes(an) || ln.includes(q)) {
-      found.push(ev);
-    }
+    if (q && !(hn.includes(q) || an.includes(q) || q.includes(hn) || q.includes(an) || ln.includes(q))) return;
+    seen.add(ev.idEvent);
+    found.push(ev);
   });
   found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
-  renderSearchResults(found.slice(0, 30), box, q);
+  renderSearchResults(found.slice(0, 40), box, q || (compId ? 'compétition' : 'recherche'));
 }
 
 function renderSearchResults(list, box, q) {
@@ -771,7 +793,7 @@ function buildA4Sheet(m) {
       <div class="text-[10px] leading-relaxed">${esc(m.notes).replace(/\n/g, '<br>')}</div>
     </div>` : ''}
 
-    <div class="text-center text-[7px] text-muted pt-1">Mon Carnet de Stade — Fiche générée le ${new Date().toLocaleDateString('fr-FR')}</div>
+    <div class="text-center text-[7px] text-muted pt-1">Mon Carnet de Stade v${APP_VERSION} — Fiche générée le ${new Date().toLocaleDateString('fr-FR')}</div>
   </div>`;
 }
 
@@ -799,7 +821,10 @@ function openForm(id) {
   if (id) fillForm(matches.find(m => m.id === id));
   switchTab('identity');
   document.getElementById('matchSearchResults').innerHTML = '';
-  document.getElementById('matchSearchInput').value = '';
+  ['matchSearchInput', 'matchSearchDate', 'matchSearchFrom', 'matchSearchTo'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.value = '';
+  });
+  const cs = document.getElementById('matchSearchComp'); if (cs) cs.value = '';
   renderEventsInputs(id ? (matches.find(m => m.id === id).events || []) : []);
 }
 function closeForm() {
@@ -970,6 +995,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('deleteMatchBtn').addEventListener('click', deleteMatch);
   document.getElementById('matchSearchBtn').addEventListener('click', searchRealMatches);
   document.getElementById('matchSearchInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchRealMatches(); } });
+  const compSel = document.getElementById('matchSearchComp');
+  if (compSel) compSel.innerHTML = '<option value="">Toutes les compétitions</option>'
+    + TSDB_LEAGUES.map(l => '<option value="' + l.id + '">' + esc(l.label) + '</option>').join('');
   document.getElementById('matchForm').addEventListener('submit', saveForm);
   document.getElementById('addEventBtn').addEventListener('click', () => {
     document.getElementById('eventsContainer').appendChild(eventRow(null, 0));
@@ -1002,6 +1030,9 @@ document.addEventListener('DOMContentLoaded', () => {
     saveMatches();
   }
   if (matches.length) currentSheetId = matches[matches.length - 1].id;
+
+  const vEl = document.getElementById('appVersion');
+  if (vEl) vEl.textContent = 'v' + APP_VERSION;
 
   switchView('dashboard');
 });

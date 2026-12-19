@@ -27,7 +27,7 @@
         <div class="w-9 h-9 rounded-xl bg-accent-soft border border-[var(--accent)]/40 flex items-center justify-center text-lg">⚽</div>
         <div>
           <h1 class="text-sm sm:text-base font-black tracking-tight leading-none">Mon Carnet de Stade</h1>
-          <p class="text-[11px] text-muted mt-0.5">Archive &amp; Fiches A4 • Style FotMob</p>
+          <p class="text-[11px] text-muted mt-0.5">Archive &amp; Fiches A4 • Style FotMob • <span id="appVersion" class="text-accent font-bold"></span></p>
         </div>
       </div>
 
@@ -214,14 +214,38 @@
         <!-- ONGLET 1 : IDENTITÉ -->
         <div data-tab-panel="identity" class="space-y-4">
           <div class="ui-card p-3 space-y-2">
-            <p class="text-[11px] text-muted">🔎 Cherche le match réel, dans le monde entier (Ligue 1, Premier League, Liga, C1, CDM…) : saisis d'abord la date pour une recherche sur tous les matchs du jour, ou un nom d'équipe. L'app te propose les matchs qui collent, tu choisis, tout se remplit.</p>
-            <div class="flex gap-2">
-              <input id="matchSearchInput" type="text" placeholder="Ex: PSG, OM, Lens, Ligue des Champions..."
-                class="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+            <p class="text-[11px] text-muted">🔎 Recherche détaillée de matchs réels, monde entier. Combine les champs : texte (équipe / compétition) + compétition + période. Puis clique sur le match voulu : tout se remplit.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="matchSearchInput" type="text" placeholder="Texte : équipe ou compétition (ex: PSG, Liverpool, C1...)"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+              <select id="matchSearchComp"
+                class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+                <option value="">Toutes les compétitions</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+              <div>
+                <label class="block text-[10px] font-bold text-muted mb-0.5">Date du match</label>
+                <input id="matchSearchDate" type="date"
+                  class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-muted mb-0.5">Du (période)</label>
+                <input id="matchSearchFrom" type="date"
+                  class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-muted mb-0.5">Au (période)</label>
+                <input id="matchSearchTo" type="date"
+                  class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
               <button type="button" id="matchSearchBtn"
                 class="px-3 py-2 rounded-xl text-xs font-extrabold bg-accent-soft text-accent border border-[var(--accent)]/40 hover:opacity-90 transition">
                 🔎 Rechercher
               </button>
+              <span class="text-[10px] text-muted">💡 Si tu connais la date : le scan couvre tous les matchs du monde ce jour-là. Sinon la saison en cours est parcourue.</span>
             </div>
             <div id="matchSearchResults" class="space-y-1 max-h-64 overflow-y-auto"></div>
           </div>
