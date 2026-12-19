@@ -402,37 +402,23 @@ function autoCompleteMatch(m) {
 const TSDB = 'https://www.thesportsdb.com/api/v1/json/123/';
 /* id = idLeague TheSportsDB ; label = nom affiché (strLeague de l'API prioritaire) */
 const TSDB_LEAGUES = [
-  // Europe — top divisions
-  { id: '4328', label: 'Premier League' }, { id: '4329', label: 'Championship' },
-  { id: '4330', label: 'Scottish Premiership' }, { id: '4331', label: 'Bundesliga' },
-  { id: '4332', label: 'Serie A' }, { id: '4333', label: 'Serie B' },
+  // Europe — top divisions (IDs vérifiés)
+  { id: '4328', label: 'Premier League' }, { id: '4330', label: 'Scottish Premiership' },
+  { id: '4331', label: 'Bundesliga' }, { id: '4332', label: 'Serie A' },
   { id: '4334', label: 'Ligue 1' }, { id: '4335', label: 'La Liga' },
   { id: '4336', label: 'Super League Greece' }, { id: '4337', label: 'Eredivisie' },
   { id: '4338', label: 'Belgian Pro League' }, { id: '4339', label: 'Süper Lig' },
-  { id: '4340', label: 'Danish Superliga' }, { id: '4341', label: 'Norwegian Eliteserien' },
-  { id: '4342', label: 'Swiss Super League' }, { id: '4343', label: 'Austrian Bundesliga' },
-  { id: '4344', label: 'Primeira Liga' }, { id: '4347', label: 'Allsvenskan' },
-  { id: '4348', label: 'Ekstraklasa' }, { id: '4349', label: 'Super League Greece 2' },
-  { id: '4352', label: 'Argentine Primera' }, { id: '4354', label: 'Ukrainian Premier League' },
-  { id: '4355', label: 'Russian Premier League' }, { id: '4356', label: 'Czech Liga' },
-  { id: '4357', label: 'Romanian Liga' }, { id: '4358', label: 'Bulgarian First League' },
-  { id: '4359', label: 'Scottish Championship' }, { id: '4360', label: 'English League One' },
+  { id: '4340', label: 'Danish Superliga' }, { id: '4344', label: 'Primeira Liga' },
+  { id: '4347', label: 'Allsvenskan' }, { id: '4354', label: 'Ukrainian Premier League' },
+  { id: '4355', label: 'Russian Premier League' },
   // Europe — coupes nationales
-  { id: '4482', label: 'FA Cup' }, { id: '4483', label: 'Coupe de France' },
-  { id: '4484', label: 'DFB-Pokal' }, { id: '4485', label: 'Coppa Italia' },
-  { id: '4486', label: 'Copa del Rey' }, { id: '4487', label: 'KNVB Cup' },
-  // Compétitions de clubs continentales
-  { id: '4480', label: 'Ligue des Champions' }, { id: '4481', label: 'Ligue Europa' },
-  { id: '4479', label: 'Conference League' }, { id: '4477', label: 'Copa Libertadores' },
-  { id: '4478', label: 'AFC Champions League' }, { id: '4476', label: 'CONCACAF Champions' },
+  { id: '4482', label: 'FA Cup' }, { id: '4483', label: 'Copa del Rey' },
   // Amériques
-  { id: '4346', label: 'MLS' }, { id: '4350', label: 'Liga MX' },
-  { id: '4351', label: 'Brazilian Serie A' }, { id: '4353', label: 'Argentine Primera División' },
-  // Monde — compétitions internationales (club & sélections)
-  { id: '4429', label: 'FIFA World Cup' }, { id: '4430', label: 'UEFA Euro' },
-  { id: '4431', label: 'Copa América' }, { id: '4432', label: 'Africa Cup of Nations' },
-  { id: '4433', label: 'AFC Asian Cup' }, { id: '4434', label: 'UEFA Nations League' },
-  { id: '4435', label: 'FIFA Club World Cup' }, { id: '4436', label: 'Gold Cup' },
+  { id: '4346', label: 'MLS' }, { id: '4350', label: 'Liga MX' }, { id: '4351', label: 'Brazilian Serie A' },
+  // Compétitions internationales
+  { id: '4429', label: 'FIFA World Cup' },
+  { id: '4480', label: 'Ligue des Champions' }, { id: '4481', label: 'Ligue Europa' },
+  { id: '4505', label: 'International Champions Cup' },
 ];
 
 function tsdbSeason(dateStr) {
@@ -443,48 +429,82 @@ function tsdbSeason(dateStr) {
   return start + '-' + (start + 1);
 }
 
-async function tsdbGet(path) {
+async function tsdbGet(path, retry) {
   const res = await fetch(TSDB + path);
+  if (!res.ok && retry) {
+    await new Promise(r => setTimeout(r, 1200));
+    return tsdbGet(path, false);
+  }
   if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
+  const txt = await res.text();
+  try { return JSON.parse(txt); } catch (e) { throw new Error('réponse invalide'); }
 }
 
 async function fetchLeagueSeason(league, season) {
-  const data = await tsdbGet('eventsseason.php?id=' + league.id + '&s=' + encodeURIComponent(season));
-  return (data.events || []).map(ev => Object.assign({}, ev, { _league: league, _season: season }));
+  const data = await tsdbGet('eventsseason.php?id=' + league.id + '&s=' + encodeURIComponent(season), true);
+  return (data.events || [])
+    .filter(ev => !ev.strSport || ev.strSport === 'Soccer')
+    .map(ev => Object.assign({}, ev, { _league: league, _season: season }));
 }
 
 async function fetchDayEvents(dateStr) {
-  const data = await tsdbGet('eventsday.php?d=' + dateStr + '&s=Soccer');
-  return (data.events || []).filter(ev => ev.strSport === 'Soccer' || !ev.strSport)
+  const data = await tsdbGet('eventsday.php?d=' + dateStr + '&s=Soccer', true);
+  return (data.events || [])
+    .filter(ev => !ev.strSport || ev.strSport === 'Soccer')
     .map(ev => Object.assign({}, ev, { _league: { id: ev.idLeague, label: ev.strLeague || 'Compétition' }, _season: '' }));
+}
+
+/* Exécute les thunks par lots de 6 pour ne pas être throttlé */
+async function runBatches(thunks, batchSize) {
+  const out = [];
+  for (let i = 0; i < thunks.length; i += batchSize) {
+    const slice = await Promise.allSettled(thunks.slice(i, i + batchSize).map(f => f()));
+    slice.forEach(r => { if (r.status === 'fulfilled') out.push(...r.value); });
+    if (i + batchSize < thunks.length) await new Promise(r => setTimeout(r, 250));
+  }
+  return out;
 }
 
 async function searchRealMatches() {
   const q = normalizeStr(document.getElementById('matchSearchInput').value);
   const box = document.getElementById('matchSearchResults');
   if (!q) { box.innerHTML = '<p class="text-[11px] text-muted">Saisis un nom d\'équipe ou de compétition (ex: PSG, Liverpool, Ligue des Champions...).</p>'; return; }
-  box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche mondiale en cours (toutes compétitions nationales, continentales et mondiales)...</p>';
+  box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche mondiale en cours (si tu as saisi la date : scan de tous les matchs du jour, monde entier)...</p>';
   const dateStr = document.getElementById('matchForm').elements['date'].value;
-  const tasks = [];
-  if (dateStr) tasks.push(fetchDayEvents(dateStr)); // TOUS les matchs du jour, monde entier
-  const seasons = dateStr ? [tsdbSeason(dateStr)] : [tsdbSeason(''), tsdbSeason((new Date().getFullYear() - 1) + '-06-01')];
-  TSDB_LEAGUES.forEach(l => seasons.forEach(s => tasks.push(fetchLeagueSeason(l, s))));
-  const results = await Promise.allSettled(tasks);
+
+  // 1) Si une date est saisie : TOUS les matchs du monde ce jour-là
+  let events = [];
+  if (dateStr) {
+    try { events = events.concat(await fetchDayEvents(dateStr)); } catch (e) {}
+  }
+  // 2) Ligues : celles dont le nom colle à la recherche d'abord, puis les autres
+  const qMatch = l => normalizeStr(l.label).includes(q) || q.includes(normalizeStr(l.label).split(' ')[0]);
+  const prioritized = TSDB_LEAGUES.filter(qMatch);
+  const rest = TSDB_LEAGUES.filter(l => !qMatch(l));
+  const seasons = dateStr ? [tsdbSeason(dateStr)] : [tsdbSeason('')];
+  let leagueEvents = await runBatches(prioritized.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
+  if (!dateStr || leagueEvents.length < 3) {
+    const restEvents = await runBatches(rest.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
+    leagueEvents = leagueEvents.concat(restEvents);
+  }
+  // 3) Si rien trouvé et pas de date : saison précédente
+  events = events.concat(leagueEvents);
+  if (!dateStr && !events.length) {
+    const prev = tsdbSeason((new Date().getFullYear() - 1) + '-06-01');
+    events = events.concat(await runBatches(TSDB_LEAGUES.map(l => () => fetchLeagueSeason(l, prev)), 6));
+  }
+
   const seen = new Set();
   const found = [];
-  results.forEach(r => {
-    if (r.status !== 'fulfilled') return;
-    r.value.forEach(ev => {
-      if (!ev.idEvent || seen.has(ev.idEvent)) return;
-      seen.add(ev.idEvent);
-      const hn = normalizeStr(ev.strHomeTeam || '');
-      const an = normalizeStr(ev.strAwayTeam || '');
-      const ln = normalizeStr((ev._league && ev._league.label) || '') + ' ' + normalizeStr(ev.strLeague || '');
-      if (hn.includes(q) || an.includes(q) || q.includes(hn) || q.includes(an) || ln.includes(q)) {
-        found.push(ev);
-      }
-    });
+  events.forEach(ev => {
+    if (!ev.idEvent || seen.has(ev.idEvent)) return;
+    seen.add(ev.idEvent);
+    const hn = normalizeStr(ev.strHomeTeam || '');
+    const an = normalizeStr(ev.strAwayTeam || '');
+    const ln = normalizeStr((ev._league && ev._league.label) || '') + ' ' + normalizeStr(ev.strLeague || '');
+    if (hn.includes(q) || an.includes(q) || q.includes(hn) || q.includes(an) || ln.includes(q)) {
+      found.push(ev);
+    }
   });
   found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
   renderSearchResults(found.slice(0, 30), box, q);
@@ -492,7 +512,7 @@ async function searchRealMatches() {
 
 function renderSearchResults(list, box, q) {
   if (!list.length) {
-    box.innerHTML = '<p class="text-[11px]">❌ Aucun match trouvé pour « ' + esc(q) + ' ». Essaie un autre nom, ou saisis d\'abord la date du match (recherche alors sur tous les matchs du monde ce jour-là), ou cherche sur <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/recherche?q=' + encodeURIComponent(q) + '">L\'Équipe ↗</a>.</p>';
+    box.innerHTML = '<p class="text-[11px]">❌ Aucun match trouvé pour « ' + esc(q) + ' ». Astuce : saisis d\'abord la date du match (l\'app scanne alors tous les matchs du monde ce jour-là, C1 et internationaux compris), ou essaie un autre nom, ou cherche sur <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/recherche?q=' + encodeURIComponent(q) + '">L\'Équipe ↗</a>.</p>';
     return;
   }
   box.innerHTML = '<p class="text-[11px] text-muted mb-1">' + list.length + ' match(s) trouvé(s) — clique sur celui que tu as vu au stade :</p>' + list.map((ev, i) => {
