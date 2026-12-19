@@ -393,22 +393,46 @@ function autoCompleteMatch(m) {
 
 /* ============================================================
    RECHERCHE DE MATCHS RÉELS — API TheSportsDB (clé publique 123, CORS *)
+   Couverture : toutes les grandes compétitions nationales (Europe,
+   Amériques, Asie, Afrique, Océanie), compétitions continentales
+   (UCL, UEL, Copa Libertadores, AFC Champions...) et mondiales (CDM, Euro...).
+   + si une date est saisie : eventsday = TOUS les matchs du jour, monde entier.
    L'app propose les matchs qui collent ; l'utilisateur choisit.
    ============================================================ */
 const TSDB = 'https://www.thesportsdb.com/api/v1/json/123/';
+/* id = idLeague TheSportsDB ; label = nom affiché (strLeague de l'API prioritaire) */
 const TSDB_LEAGUES = [
-  { id: '4334', label: 'Ligue 1' },
-  { id: '4335', label: 'La Liga' },
-  { id: '4332', label: 'Serie A' },
-  { id: '4331', label: 'Bundesliga' },
-  { id: '4328', label: 'Premier League' },
-  { id: '4330', label: 'Scottish Premiership' },
-  { id: '4337', label: 'Eredivisie' },
-  { id: '4338', label: 'Belgian Pro League' },
-  { id: '4344', label: 'Primeira Liga' },
-  { id: '4346', label: 'MLS' },
-  { id: '4480', label: 'Ligue des Champions' },
-  { id: '4481', label: 'Ligue Europa' },
+  // Europe — top divisions
+  { id: '4328', label: 'Premier League' }, { id: '4329', label: 'Championship' },
+  { id: '4330', label: 'Scottish Premiership' }, { id: '4331', label: 'Bundesliga' },
+  { id: '4332', label: 'Serie A' }, { id: '4333', label: 'Serie B' },
+  { id: '4334', label: 'Ligue 1' }, { id: '4335', label: 'La Liga' },
+  { id: '4336', label: 'Super League Greece' }, { id: '4337', label: 'Eredivisie' },
+  { id: '4338', label: 'Belgian Pro League' }, { id: '4339', label: 'Süper Lig' },
+  { id: '4340', label: 'Danish Superliga' }, { id: '4341', label: 'Norwegian Eliteserien' },
+  { id: '4342', label: 'Swiss Super League' }, { id: '4343', label: 'Austrian Bundesliga' },
+  { id: '4344', label: 'Primeira Liga' }, { id: '4347', label: 'Allsvenskan' },
+  { id: '4348', label: 'Ekstraklasa' }, { id: '4349', label: 'Super League Greece 2' },
+  { id: '4352', label: 'Argentine Primera' }, { id: '4354', label: 'Ukrainian Premier League' },
+  { id: '4355', label: 'Russian Premier League' }, { id: '4356', label: 'Czech Liga' },
+  { id: '4357', label: 'Romanian Liga' }, { id: '4358', label: 'Bulgarian First League' },
+  { id: '4359', label: 'Scottish Championship' }, { id: '4360', label: 'English League One' },
+  // Europe — coupes nationales
+  { id: '4482', label: 'FA Cup' }, { id: '4483', label: 'Coupe de France' },
+  { id: '4484', label: 'DFB-Pokal' }, { id: '4485', label: 'Coppa Italia' },
+  { id: '4486', label: 'Copa del Rey' }, { id: '4487', label: 'KNVB Cup' },
+  // Compétitions de clubs continentales
+  { id: '4480', label: 'Ligue des Champions' }, { id: '4481', label: 'Ligue Europa' },
+  { id: '4479', label: 'Conference League' }, { id: '4477', label: 'Copa Libertadores' },
+  { id: '4478', label: 'AFC Champions League' }, { id: '4476', label: 'CONCACAF Champions' },
+  // Amériques
+  { id: '4346', label: 'MLS' }, { id: '4350', label: 'Liga MX' },
+  { id: '4351', label: 'Brazilian Serie A' }, { id: '4353', label: 'Argentine Primera División' },
+  // Monde — compétitions internationales (club & sélections)
+  { id: '4429', label: 'FIFA World Cup' }, { id: '4430', label: 'UEFA Euro' },
+  { id: '4431', label: 'Copa América' }, { id: '4432', label: 'Africa Cup of Nations' },
+  { id: '4433', label: 'AFC Asian Cup' }, { id: '4434', label: 'UEFA Nations League' },
+  { id: '4435', label: 'FIFA Club World Cup' }, { id: '4436', label: 'Gold Cup' },
 ];
 
 function tsdbSeason(dateStr) {
@@ -419,21 +443,32 @@ function tsdbSeason(dateStr) {
   return start + '-' + (start + 1);
 }
 
-async function fetchLeagueSeason(league, season) {
-  const res = await fetch(TSDB + 'eventsseason.php?id=' + league.id + '&season=' + encodeURIComponent(season));
+async function tsdbGet(path) {
+  const res = await fetch(TSDB + path);
   if (!res.ok) throw new Error('HTTP ' + res.status);
-  const data = await res.json();
+  return res.json();
+}
+
+async function fetchLeagueSeason(league, season) {
+  const data = await tsdbGet('eventsseason.php?id=' + league.id + '&s=' + encodeURIComponent(season));
   return (data.events || []).map(ev => Object.assign({}, ev, { _league: league, _season: season }));
+}
+
+async function fetchDayEvents(dateStr) {
+  const data = await tsdbGet('eventsday.php?d=' + dateStr + '&s=Soccer');
+  return (data.events || []).filter(ev => ev.strSport === 'Soccer' || !ev.strSport)
+    .map(ev => Object.assign({}, ev, { _league: { id: ev.idLeague, label: ev.strLeague || 'Compétition' }, _season: '' }));
 }
 
 async function searchRealMatches() {
   const q = normalizeStr(document.getElementById('matchSearchInput').value);
   const box = document.getElementById('matchSearchResults');
-  if (!q) { box.innerHTML = '<p class="text-[11px] text-muted">Saisis un nom d\'équipe ou de compétition (ex: PSG, Marseille, Lens...).</p>'; return; }
-  box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche en cours (Ligue 1, C1, PL, Liga, Serie A, Bundesliga...)…</p>';
+  if (!q) { box.innerHTML = '<p class="text-[11px] text-muted">Saisis un nom d\'équipe ou de compétition (ex: PSG, Liverpool, Ligue des Champions...).</p>'; return; }
+  box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche mondiale en cours (toutes compétitions nationales, continentales et mondiales)...</p>';
   const dateStr = document.getElementById('matchForm').elements['date'].value;
-  const seasons = dateStr ? [tsdbSeason(dateStr)] : [tsdbSeason(''), tsdbSeason((new Date().getFullYear() - 1) + '-06-01')];
   const tasks = [];
+  if (dateStr) tasks.push(fetchDayEvents(dateStr)); // TOUS les matchs du jour, monde entier
+  const seasons = dateStr ? [tsdbSeason(dateStr)] : [tsdbSeason(''), tsdbSeason((new Date().getFullYear() - 1) + '-06-01')];
   TSDB_LEAGUES.forEach(l => seasons.forEach(s => tasks.push(fetchLeagueSeason(l, s))));
   const results = await Promise.allSettled(tasks);
   const seen = new Set();
@@ -445,19 +480,19 @@ async function searchRealMatches() {
       seen.add(ev.idEvent);
       const hn = normalizeStr(ev.strHomeTeam || '');
       const an = normalizeStr(ev.strAwayTeam || '');
-      const ln = normalizeStr(ev._league.label) + ' ' + normalizeStr(ev.strLeague || '');
+      const ln = normalizeStr((ev._league && ev._league.label) || '') + ' ' + normalizeStr(ev.strLeague || '');
       if (hn.includes(q) || an.includes(q) || q.includes(hn) || q.includes(an) || ln.includes(q)) {
         found.push(ev);
       }
     });
   });
   found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
-  renderSearchResults(found.slice(0, 25), box, q);
+  renderSearchResults(found.slice(0, 30), box, q);
 }
 
 function renderSearchResults(list, box, q) {
   if (!list.length) {
-    box.innerHTML = '<p class="text-[11px]">❌ Aucun match trouvé pour « ' + esc(q) + ' ». Essaie un autre nom (ex: « PSG », « OM », « Lens »), ou cherche sur <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/recherche?q=' + encodeURIComponent(q) + '">L\'Équipe ↗</a>, ou remplis le formulaire à la main.</p>';
+    box.innerHTML = '<p class="text-[11px]">❌ Aucun match trouvé pour « ' + esc(q) + ' ». Essaie un autre nom, ou saisis d\'abord la date du match (recherche alors sur tous les matchs du monde ce jour-là), ou cherche sur <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/recherche?q=' + encodeURIComponent(q) + '">L\'Équipe ↗</a>.</p>';
     return;
   }
   box.innerHTML = '<p class="text-[11px] text-muted mb-1">' + list.length + ' match(s) trouvé(s) — clique sur celui que tu as vu au stade :</p>' + list.map((ev, i) => {
@@ -465,9 +500,10 @@ function renderSearchResults(list, box, q) {
     const as = ev.intAwayScore !== null && ev.intAwayScore !== undefined ? ev.intAwayScore : '-';
     const time = (ev.strTime || '').slice(0, 5).replace(':', 'h');
     const played = ev.intHomeScore !== null && ev.intHomeScore !== undefined;
+    const leagueLabel = ev.strLeague || (ev._league && ev._league.label) || '';
     return '<button type="button" data-ev-idx="' + i + '" class="w-full text-left px-2 py-1.5 rounded-lg border border-[var(--border-card)] hover:border-[var(--accent)] transition mb-1">'
       + '<div class="text-[11px] font-bold">' + esc(ev.strHomeTeam || '?') + ' ' + hs + ' - ' + as + ' ' + esc(ev.strAwayTeam || '?') + '</div>'
-      + '<div class="text-[10px] text-muted">' + esc(ev._league.label) + ' • ' + esc(ev.dateEvent || '') + (time ? ' ' + time : '') + ' • J' + esc(ev.intRound || '?') + (ev.strVenue ? ' • 🏟️ ' + esc(ev.strVenue) : '') + ' • ' + (played ? '✅ joué' : '📅 à venir') + '</div>'
+      + '<div class="text-[10px] text-muted">' + esc(leagueLabel) + ' • ' + esc(ev.dateEvent || '') + (time ? ' ' + time : '') + (ev.intRound ? ' • J' + esc(ev.intRound) : '') + (ev.strVenue ? ' • 🏟️ ' + esc(ev.strVenue) : '') + ' • ' + (played ? '✅ joué' : '📅 à venir') + '</div>'
       + '</button>';
   }).join('');
   box.querySelectorAll('button[data-ev-idx]').forEach(btn => {
@@ -485,34 +521,25 @@ async function fillFromEvent(ev) {
   g(f.elements['awayName'], ev.strAwayTeam || '');
   g(f.elements['homeScore'], ev.intHomeScore);
   g(f.elements['awayScore'], ev.intAwayScore);
-  g(f.elements['competition'], ev._league.label);
+  g(f.elements['competition'], ev.strLeague || (ev._league && ev._league.label) || '');
   g(f.elements['round'], ev.intRound ? 'Journée ' + ev.intRound : '');
   g(f.elements['stadium'], ev.strVenue || '');
   box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails (stade, ville, arbitre, affluence, compos)…</p>';
   try {
-    const res = await fetch(TSDB + 'lookupevent.php?id=' + ev.idEvent);
-    if (res.ok) {
-      const s = await res.json();
-      const d = (s.events && s.events[0]) || {};
-      g(f.elements['stadium'], d.strVenue || ev.strVenue);
-      g(f.elements['city'], d.strCity || '');
-      g(f.elements['referee'], d.strReferee || '');
-      g(f.elements['attendance'], d.strAttendance ? String(d.strAttendance).replace(/\D/g, ' ') : '');
-      if (d.strLeague) {
-        const lg = TSDB_LEAGUES.find(l => normalizeStr(d.strLeague).includes(normalizeStr(l.label).split(' ')[0]) || normalizeStr(l.label).includes(normalizeStr(d.strLeague).split(' ')[0]));
-        if (lg) g(f.elements['competition'], lg.label);
-      }
-      if (d.intRound) g(f.elements['round'], 'Journée ' + d.intRound);
-    }
-    const resL = await fetch(TSDB + 'lookuplineup.php?id=' + ev.idEvent);
-    if (resL.ok) {
-      const sl = await resL.json();
-      const lu = sl.lineup || [];
-      const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
-      const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
-      if (home.length) f.elements['homeLineup'].value = home.join('\n');
-      if (away.length) f.elements['awayLineup'].value = away.join('\n');
-    }
+    const s = await tsdbGet('lookupevent.php?id=' + ev.idEvent);
+    const d = (s.events && s.events[0]) || {};
+    g(f.elements['stadium'], d.strVenue || ev.strVenue);
+    g(f.elements['city'], d.strCity || '');
+    g(f.elements['referee'], d.strReferee || '');
+    g(f.elements['attendance'], d.strAttendance ? String(d.strAttendance).replace(/[^0-9]/g, ' ') : '');
+    if (d.strLeague) g(f.elements['competition'], d.strLeague);
+    if (d.intRound) g(f.elements['round'], 'Journée ' + d.intRound);
+    const sl = await tsdbGet('lookuplineup.php?id=' + ev.idEvent);
+    const lu = sl.lineup || [];
+    const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+    const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+    if (home.length) f.elements['homeLineup'].value = home.join('\n');
+    if (away.length) f.elements['awayLineup'].value = away.join('\n');
   } catch (e) { /* détails partiels : on garde ce qu'on a */ }
   // Couleurs, entraîneurs, stade de repli via la base de référence locale
   const m = { homeName: f.elements['homeName'].value, awayName: f.elements['awayName'].value };
