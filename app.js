@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.8.2';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -419,20 +419,16 @@ const OF_SOURCES = [
 ];
 const OF_MONTHS = { Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12' };
 const _ofFolderCache = {};
+const _ofRootCache = {};
 async function ofFolder(src, year) {
-  const ck = src.repo + ':' + year;
-  if (_ofFolderCache[ck]) return _ofFolderCache[ck];
-  if (src.kind === 'season') {
-    const f = year + '-' + String(year + 1).slice(2);
-    _ofFolderCache[ck] = f; return f;
+  if (src.kind === 'season') return year + '-' + String(year + 1).slice(2);
+  if (!_ofRootCache[src.repo]) {
+    _ofRootCache[src.repo] = fetch(OF_GHAPI + src.repo + '/contents/')
+      .then(r => r.ok ? r.json() : []).catch(() => []);
   }
-  try {
-    const res = await fetch(OF_GHAPI + src.repo + '/contents/');
-    const list = await res.json();
-    const hit = (list || []).find(e => e.name && e.name.startsWith(String(year)));
-    const f = hit ? hit.name : String(year);
-    _ofFolderCache[ck] = f; return f;
-  } catch (e) { return String(year); }
+  const list = await _ofRootCache[src.repo];
+  const hit = (list || []).find(e => e.name && e.name.startsWith(String(year)));
+  return hit ? hit.name : String(year);
 }
 function parseOFText(txt, src, year) {
   const evs = [];
@@ -615,10 +611,12 @@ async function searchRealMatches() {
     events = events.concat(dayEvents);
   }
 
-  // 2) Recherche par ligue/saison
+  // 2) Recherche par ligue/saison (cœur réduit pour préserver le quota API)
   const refDate = singleDate || from || '';
   const seasons = refDate ? [tsdbSeason(refDate)] : [tsdbSeason('')];
   const seasonYear = seasonSel ? parseInt(seasonSel, 10) : (refDate ? parseInt(refDate.slice(0, 4), 10) : new Date().getFullYear());
+  const CORE_IDS = ['4334', '4480', '4481', '4328', '4335', '4332', '4331'];
+  if (!compId && !refDate) leagues = TSDB_LEAGUES.filter(l => CORE_IDS.includes(l.id));
   // 2b) Source historique football-data.org si une clé est renseignée
   const fdLeagues = compId ? [compId] : Object.keys(FD_CODES);
   if (fdKey()) {
@@ -651,6 +649,8 @@ async function searchRealMatches() {
   }
 
   // 3) Filtres : compétition choisie + texte sur équipes/ligue
+  const srcCount = { tsdb: 0, of: 0, fd: 0 };
+  events.forEach(ev => { if (ev._source === 'of') srcCount.of++; else if (ev._source === 'fd') srcCount.fd++; else srcCount.tsdb++; });
   const seen = new Set();
   const found = [];
   events.forEach(ev => {
@@ -667,7 +667,8 @@ async function searchRealMatches() {
     found.push(ev);
   });
   found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
-  renderSearchResults(found.slice(0, 40), box, q || (compId ? 'compétition' : 'recherche'));
+  const tag = ' — sources: TSDB ' + srcCount.tsdb + ' • openfootball ' + srcCount.of + (srcCount.fd ? ' • football-data ' + srcCount.fd : '');
+  renderSearchResults(found.slice(0, 40), box, q || (compId ? 'compétition' : 'recherche') + tag);
 }
 
 function renderSearchResults(list, box, q) {
@@ -681,9 +682,10 @@ function renderSearchResults(list, box, q) {
     const time = (ev.strTime || '').slice(0, 5).replace(':', 'h');
     const played = ev.intHomeScore !== null && ev.intHomeScore !== undefined;
     const leagueLabel = ev.strLeague || (ev._league && ev._league.label) || '';
+    const srcTag = ev._source === 'of' ? '📜' : ev._source === 'fd' ? '🔑' : '🌐';
     return '<button type="button" data-ev-idx="' + i + '" class="w-full text-left px-2 py-1.5 rounded-lg border border-[var(--border-card)] hover:border-[var(--accent)] transition mb-1">'
       + '<div class="text-[11px] font-bold">' + esc(ev.strHomeTeam || '?') + ' ' + hs + ' - ' + as + ' ' + esc(ev.strAwayTeam || '?') + '</div>'
-      + '<div class="text-[10px] text-muted">' + esc(leagueLabel) + ' • ' + esc(ev.dateEvent || '') + (time ? ' ' + time : '') + (ev.intRound ? ' • J' + esc(ev.intRound) : '') + (ev.strVenue ? ' • 🏟️ ' + esc(ev.strVenue) : '') + ' • ' + (played ? '✅ joué' : '📅 à venir') + '</div>'
+      + '<div class="text-[10px] text-muted">' + srcTag + ' ' + esc(leagueLabel) + ' • ' + esc(ev.dateEvent || '') + (time ? ' ' + time : '') + (ev.intRound ? ' • J' + esc(ev.intRound) : '') + (ev.strVenue ? ' • 🏟️ ' + esc(ev.strVenue) : '') + ' • ' + (played ? '✅ joué' : '📅 à venir') + '</div>'
       + '</button>';
   }).join('');
   box.querySelectorAll('button[data-ev-idx]').forEach(btn => {
@@ -710,6 +712,7 @@ async function fillFromEvent(ev) {
   }
   const bilan = { details: false, compos: false, stats: false, timeline: false, classement: false };
   box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails multi-sources (stade, arbitre, compos, stats, fil du match, classement)…</p>';
+  await new Promise(r => setTimeout(r, 800));
   try {
     if (ev._source === 'fd' && ev._fdId) {
       const d = await fdMatchDetails(ev._fdId);
@@ -731,18 +734,25 @@ async function fillFromEvent(ev) {
     if (d.intRound) g(f.elements['round'], 'Journée ' + d.intRound);
     bilan.details = true;
     if (ev._source !== 'fd' && ev._source !== 'of') {
-      const sl = await tsdbGet('lookuplineup.php?id=' + ev.idEvent);
-      const lu = sl.lineup || [];
-      const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
-      const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
-      if (home.length) f.elements['homeLineup'].value = home.join('\n');
-      if (away.length) f.elements['awayLineup'].value = away.join('\n');
-      if (home.length || away.length) bilan.compos = true;
-      // Statistiques du match
-      try {
-        const ss = await tsdbGet('lookupeventstats.php?id=' + ev.idEvent);
+      // 4 appels de détails EN PARALLÈLE (compos, stats, timeline, classement)
+      const season = ev._season || tsdbSeason(ev.dateEvent || '');
+      const [sl, ss, tl, tb] = await Promise.allSettled([
+        tsdbGet('lookuplineup.php?id=' + ev.idEvent),
+        tsdbGet('lookupeventstats.php?id=' + ev.idEvent),
+        tsdbGet('lookuptimeline.php?id=' + ev.idEvent),
+        (ev._league && ev._league.id && season) ? tsdbGet('lookuptable.php?l=' + ev._league.id + '&s=' + encodeURIComponent(season)) : Promise.resolve(null),
+      ]);
+      if (sl.status === 'fulfilled') {
+        const lu = sl.value.lineup || [];
+        const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+        const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
+        if (home.length) f.elements['homeLineup'].value = home.join('\n');
+        if (away.length) f.elements['awayLineup'].value = away.join('\n');
+        if (home.length || away.length) bilan.compos = true;
+      }
+      if (ss.status === 'fulfilled') {
         const STAT_MAP = { 'shots': 'statShots', 'total shots': 'statShots', 'shots on goal': 'statSot', 'possession': 'statPoss', 'corners': 'statCorners', 'fouls': 'statFouls', 'offsides': 'statOffsides' };
-        (ss.eventstats || []).forEach(st => {
+        (ss.value.eventstats || []).forEach(st => {
           const key = STAT_MAP[normalizeStr(st.strStat)];
           if (!key) return;
           if (key === 'statPoss') {
@@ -753,13 +763,11 @@ async function fillFromEvent(ev) {
             if (st.intAway !== null && st.intAway !== undefined && st.intAway !== '') f.elements[key + 'Away'].value = st.intAway;
           }
         });
-      } catch (e) {}
-      if (f.elements['statShotsHome'].value !== '0' || f.elements['statPossHome'].value !== '50') bilan.stats = true;
-      // Timeline (buts, cartons, changements) -> onglet Fil du match
-      try {
-        const tl = await tsdbGet('lookuptimeline.php?id=' + ev.idEvent);
+        if (f.elements['statShotsHome'].value !== '0' || f.elements['statPossHome'].value !== '50') bilan.stats = true;
+      }
+      if (tl.status === 'fulfilled') {
         const TYPE_MAP = { 'goal': 'goal', 'penalty': 'pen', 'own goal': 'own', 'yellow card': 'yellow', 'red card': 'red', 'substitution': 'sub', 'var': 'var' };
-        const evs = (tl.timeline || []).map(t => ({
+        const evs = (tl.value.timeline || []).map(t => ({
           minute: t.intTime || '',
           type: TYPE_MAP[normalizeStr(t.strTimeline)] || 'goal',
           player: t.strPlayer || '',
@@ -767,26 +775,24 @@ async function fillFromEvent(ev) {
           detail: (t.strAssist ? 'passeur : ' + t.strAssist + ' — ' : '') + (t.strTimelineDetail || ''),
         })).filter(e => e.minute);
         if (evs.length) { renderEventsInputs(evs); bilan.timeline = true; }
-      } catch (e) {}
-      // Classement de la saison (contexte avant le match)
-      try {
-        const season = ev._season || tsdbSeason(ev.dateEvent || '');
-        if (ev._league && ev._league.id && season) {
-          const tb = await tsdbGet('lookuptable.php?l=' + ev._league.id + '&s=' + encodeURIComponent(season));
-          const rows = tb.table || [];
-          const find = name => rows.find(r => {
-            const rn = normalizeStr(r.strTeam || ''), nn = normalizeStr(name || '');
-            return rn && nn && (rn.includes(nn) || nn.includes(rn));
-          });
-          const h = find(ev.strHomeTeam), a = find(ev.strAwayTeam);
-          if (h || a) { bilan.classement = true; pendingEnrich.context = {
+      }
+      if (tb.status === 'fulfilled' && tb.value) {
+        const rows = tb.value.table || [];
+        const find = name => rows.find(r => {
+          const rn = normalizeStr(r.strTeam || ''), nn = normalizeStr(name || '');
+          return rn && nn && (rn.includes(nn) || nn.includes(rn));
+        });
+        const h = find(ev.strHomeTeam), a = find(ev.strAwayTeam);
+        if (h || a) {
+          bilan.classement = true;
+          pendingEnrich.context = {
             league: ev.strLeague || (ev._league && ev._league.label) || '',
             season: season,
             home: h ? { team: h.strTeam, rank: h.intRank, points: h.intPoints, played: h.intPlayed } : null,
             away: a ? { team: a.strTeam, rank: a.intRank, points: a.intPoints, played: a.intPlayed } : null,
-          }; }
+          };
         }
-      } catch (e) {}
+      }
     }
     }
   } catch (e) { /* détails partiels : on garde ce qu'on a */ }
