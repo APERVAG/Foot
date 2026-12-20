@@ -771,7 +771,7 @@ async function searchRealMatches() {
       const hit = Object.entries(OF_LABELS).filter(([, l]) => normalizeStr(l).includes(q)).map(([k]) => k);
       if (hit.length) keys = hit.concat(Object.keys(OF_LABELS).filter(k => !hit.includes(k)));
     }
-    const idxList = await runBatches(keys.map(k => async () => ({ k, evs: await loadOFIndex(k) })), 4);
+    const idxList = await runBatches(keys.map(k => async () => [{ k, evs: await loadOFIndex(k) }]), 4);
     idxList.forEach(({ k, evs }) => {
       evs.forEach(e => {
         const year = parseInt((e.date || '').slice(0, 4), 10);
