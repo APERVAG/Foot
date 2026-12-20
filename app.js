@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.9.3';
+const APP_VERSION = '2.0.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -523,6 +523,30 @@ async function ssSearch(q, refDate) {
   }
   return out;
 }
+const SS_TOURNAMENT_QUERIES = {
+  'Ligue des Champions': 'UEFA Champions League', 'Ligue Europa': 'UEFA Europa League',
+  'Ligue 1': 'Ligue 1', 'Premier League': 'Premier League', 'La Liga': 'La Liga',
+  'Serie A': 'Serie A', 'Bundesliga': 'Bundesliga', 'Coupe du Monde FIFA': 'FIFA World Cup',
+  'UEFA Euro': 'UEFA Euro', 'Copa América': 'Copa America',
+};
+async function ssTournamentSearch(label, year, q) {
+  const tq = SS_TOURNAMENT_QUERIES[label] || label;
+  const s = await ssGet('search/all?q=' + encodeURIComponent(q || tq));
+  const items = (s.results || []).map(r => r.entity || r);
+  let t = items.find(x => String(x.entityType || x.type || '').includes('tournament') && x.id);
+  if (!t && q) t = items.find(x => x.id && x.name);
+  if (!t) return [];
+  const seasons = await ssGet('unique-tournament/' + t.id + '/seasons');
+  const sea = (seasons.seasons || []).find(x => x.year === year);
+  if (!sea) return [];
+  const out = [];
+  for (let p = 0; p < 5; p++) {
+    const d = await ssGet('unique-tournament/' + t.id + '/season/' + sea.id + '/events/last/' + p);
+    (d.events || []).forEach(e => out.push(ssEventToEv(e)));
+    if (!d.events || d.events.length < 15) break;
+  }
+  return out;
+}
 async function ssEnrich(ev, f, bilan) {
   const id = ev._ssId;
   const [lu, st, inc] = await Promise.allSettled([
@@ -666,6 +690,7 @@ async function runBatches(thunks, batchSize) {
   return out;
 }
 
+const _searchCache = {};
 async function searchRealMatches() {
   const q = normalizeStr(document.getElementById('matchSearchInput').value);
   const compId = document.getElementById('matchSearchComp').value;
@@ -711,8 +736,7 @@ async function searchRealMatches() {
     events = events.concat(fdEvents);
   }
   let leagues = TSDB_LEAGUES;
-  const CORE_IDS = ['4334', '4480', '4481', '4328', '4335', '4332', '4331'];
-  if (!compId && !refDate) leagues = TSDB_LEAGUES.filter(l => CORE_IDS.includes(l.id));
+  if (!compId && !refDate) leagues = TSDB_LEAGUES; // liste complète, batchée
   if (compId) leagues = TSDB_LEAGUES.filter(l => l.id === compId);
   else if (q) {
     const qMatch = l => normalizeStr(l.label).includes(q) || q.includes(normalizeStr(l.label).split(' ')[0]);
@@ -721,10 +745,14 @@ async function searchRealMatches() {
   }
   const leagueEvents = await runBatches(leagues.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
   events = events.concat(leagueEvents);
-  // 2a) SofaScore : recherche par équipe (résultats récents, détails riches)
+  // 2a) SofaScore : recherche par équipe (récents) + par tournoi/saison (historique)
   try {
-    const ssEvents = await ssSearch(q, refDate);
-    events = events.concat(ssEvents);
+    events = events.concat(await ssSearch(q, refDate));
+  } catch (e) {}
+  try {
+    const label = compId ? (TSDB_LEAGUES.find(l => l.id === compId) || {}).label : '';
+    if (label && seasonYear) events = events.concat(await ssTournamentSearch(label, seasonYear, q));
+    else if (q && seasonYear) events = events.concat(await ssTournamentSearch(q, seasonYear, q));
   } catch (e) {}
   // 2c) Source historique keyless openfootball (CdM 1930+, Euro 1960+, C1 2011+...)
   {
@@ -761,6 +789,7 @@ async function searchRealMatches() {
     found.push(ev);
   });
   found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
+  _searchCache[JSON.stringify([q, compId, seasonSel, singleDate, from, to])] = found.slice(0, 40);
   const tag = ' — sources: TSDB ' + srcCount.tsdb + ' • openfootball ' + srcCount.of + (srcCount.fd ? ' • football-data ' + srcCount.fd : '') + (srcCount.ss ? ' • SofaScore ' + srcCount.ss : '');
   renderSearchResults(found.slice(0, 40), box, q || (compId ? 'compétition' : 'recherche') + tag);
 }
@@ -933,6 +962,16 @@ async function fillFromEvent(ev) {
   }
   const hs = ev.intHomeScore !== null && ev.intHomeScore !== undefined ? ev.intHomeScore : '';
   const as = ev.intAwayScore !== null && ev.intAwayScore !== undefined ? ev.intAwayScore : '';
+  if (!f.elements['notes'].value.trim()) {
+    const scorers = [];
+    document.querySelectorAll('#eventsContainer .event-row').forEach(r => {
+      const t = r.querySelector('[data-ev="type"]').value, p = r.querySelector('[data-ev="player"]').value.trim(), m = r.querySelector('[data-ev="minute"]').value;
+      if (t === 'goal' && p) scorers.push(m + "' " + p);
+    });
+    f.elements['notes'].value = 'Match ' + (f.elements['homeName'].value) + ' ' + (f.elements['homeScore'].value) + '-' + (f.elements['awayScore'].value) + ' ' + (f.elements['awayName'].value)
+      + ' — ' + (f.elements['date'].value) + (f.elements['competition'].value ? ', ' + f.elements['competition'].value : '') + (f.elements['stadium'].value ? ' au ' + f.elements['stadium'].value : '') + '.'
+      + (scorers.length ? '\nButs : ' + scorers.join(', ') : '');
+  }
   const ok = Object.entries(bilan).filter(([, v]) => v).map(([k]) => ({ details: 'détails', compos: 'compos', stats: 'stats', timeline: 'fil du match', classement: 'classement' }[k]));
   box.innerHTML = '<p class="text-[10px] text-muted mb-1">Sources récupérées : ' + (ok.length ? '✅ ' + ok.join(', ') : '⚠️ aucune (sources indisponibles — réessaie dans 30 s)') + '</p>'
     + '<p class="text-[11px] text-accent font-bold">✅ Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
