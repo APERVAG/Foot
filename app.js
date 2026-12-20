@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.9.2';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -704,8 +704,6 @@ async function searchRealMatches() {
   const refDate = singleDate || from || '';
   const seasons = refDate ? [tsdbSeason(refDate)] : [tsdbSeason('')];
   const seasonYear = seasonSel ? parseInt(seasonSel, 10) : (refDate ? parseInt(refDate.slice(0, 4), 10) : new Date().getFullYear());
-  const CORE_IDS = ['4334', '4480', '4481', '4328', '4335', '4332', '4331'];
-  if (!compId && !refDate) leagues = TSDB_LEAGUES.filter(l => CORE_IDS.includes(l.id));
   // 2b) Source historique football-data.org si une clé est renseignée
   const fdLeagues = compId ? [compId] : Object.keys(FD_CODES);
   if (fdKey()) {
@@ -713,6 +711,8 @@ async function searchRealMatches() {
     events = events.concat(fdEvents);
   }
   let leagues = TSDB_LEAGUES;
+  const CORE_IDS = ['4334', '4480', '4481', '4328', '4335', '4332', '4331'];
+  if (!compId && !refDate) leagues = TSDB_LEAGUES.filter(l => CORE_IDS.includes(l.id));
   if (compId) leagues = TSDB_LEAGUES.filter(l => l.id === compId);
   else if (q) {
     const qMatch = l => normalizeStr(l.label).includes(q) || q.includes(normalizeStr(l.label).split(' ')[0]);
