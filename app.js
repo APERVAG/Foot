@@ -11,6 +11,7 @@ let editingId = null;
 let currentView = 'dashboard';
 let currentSheetId = null;
 let pendingEnrich = {};
+let lastEvent = null;
 
 /* ---------- Utilitaires ---------- */
 function uid() {
@@ -694,6 +695,7 @@ function renderSearchResults(list, box, q) {
 }
 
 async function fillFromEvent(ev) {
+  lastEvent = ev;
   const box = document.getElementById('matchSearchResults');
   const f = document.getElementById('matchForm');
   const g = (el, v) => { if (el && v !== undefined && v !== null && v !== '') el.value = v; };
@@ -838,7 +840,9 @@ async function fillFromEvent(ev) {
   const ok = Object.entries(bilan).filter(([, v]) => v).map(([k]) => ({ details: 'détails', compos: 'compos', stats: 'stats', timeline: 'fil du match', classement: 'classement' }[k]));
   box.innerHTML = '<p class="text-[10px] text-muted mb-1">Sources récupérées : ' + (ok.length ? '✅ ' + ok.join(', ') : '⚠️ aucune (sources indisponibles — réessaie dans 30 s)') + '</p>'
     + '<p class="text-[11px] text-accent font-bold">✅ Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
-    + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>';
+    + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>' + '<p class="mt-1"><button type="button" id="retryDetailsBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold border border-[var(--border-card)] hover:border-[var(--accent)] transition">🔄 Retirer les détails (si throttlé)</button></p>';
+  const rb = box.querySelector('#retryDetailsBtn');
+  if (rb) rb.addEventListener('click', () => { if (lastEvent) fillFromEvent(lastEvent); });
 }
 
 /* ============================================================
