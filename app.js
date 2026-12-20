@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -690,6 +690,13 @@ async function runBatches(thunks, batchSize) {
   return out;
 }
 
+const _ofIndexCache = {};
+async function loadOFIndex(key) {
+  if (!_ofIndexCache[key]) {
+    _ofIndexCache[key] = fetch('data/of-' + key + '.json').then(r => r.ok ? r.json() : []).catch(() => []);
+  }
+  return _ofIndexCache[key];
+}
 const _searchCache = {};
 async function searchRealMatches() {
   const q = normalizeStr(document.getElementById('matchSearchInput').value);
@@ -754,22 +761,35 @@ async function searchRealMatches() {
     if (label && seasonYear) events = events.concat(await ssTournamentSearch(label, seasonYear, q));
     else if (q && seasonYear) events = events.concat(await ssTournamentSearch(q, seasonYear, q));
   } catch (e) {}
-  // 2c) Source historique keyless openfootball (CdM 1930+, Euro 1960+, C1 2011+...)
+  // 2c) Base locale embarquée (data/of-*.json, ~8700 matchs, instantané/hors-ligne)
   {
-    let ofList = OF_SOURCES;
-    if (compId) ofList = OF_SOURCES.filter(s => s.tsdbId === compId);
+    const OF_INDEX_KEYS = { '4480': 'ucl', '4429': 'wc', '4331': 'bundesliga', '4335': 'laliga', '4332': 'seriea', '4328': 'epl' };
+    const OF_LABELS = { ucl: 'Ligue des Champions', wc: 'Coupe du Monde FIFA', euro: 'UEFA Euro', copa: 'Copa América', bundesliga: 'Bundesliga', laliga: 'La Liga', seriea: 'Serie A', epl: 'Premier League' };
+    let keys = Object.keys(OF_LABELS);
+    if (compId && OF_INDEX_KEYS[compId]) keys = [OF_INDEX_KEYS[compId]];
     else if (q) {
-      const hit = OF_SOURCES.filter(s => normalizeStr(s.label).includes(q) || q.includes(normalizeStr(s.label).split(' ')[0]));
-      if (hit.length) ofList = hit.concat(OF_SOURCES.filter(s => !hit.includes(s)));
+      const hit = Object.entries(OF_LABELS).filter(([, l]) => normalizeStr(l).includes(q)).map(([k]) => k);
+      if (hit.length) keys = hit.concat(Object.keys(OF_LABELS).filter(k => !hit.includes(k)));
     }
-    const ofEvents = await runBatches(ofList.map(s => () => fetchOF(s, seasonYear)), 4);
-    events = events.concat(ofEvents);
+    const idxList = await runBatches(keys.map(k => async () => ({ k, evs: await loadOFIndex(k) })), 4);
+    idxList.forEach(({ k, evs }) => {
+      evs.forEach(e => {
+        const year = parseInt((e.date || '').slice(0, 4), 10);
+        if (seasonYear && year && Math.abs(year - seasonYear) > 1) return;
+        events.push({
+          idEvent: 'of-' + e.id, _source: 'of',
+          strEvent: e.home + ' vs ' + e.away,
+          dateEvent: e.date, strTime: e.time,
+          strHomeTeam: e.home, strAwayTeam: e.away,
+          intHomeScore: e.hs, intAwayScore: e.as,
+          htHome: e.htH, htAway: e.htA,
+          strVenue: e.venue || '', strLeague: OF_LABELS[k] + ' ' + (e.league || ''),
+          intRound: null, idLeague: Object.keys(OF_INDEX_KEYS).find(id => OF_INDEX_KEYS[id] === k) || k,
+          _league: { id: k, label: OF_LABELS[k] }, _season: e.league,
+        });
+      });
+    });
   }
-  if (!refDate && !events.length) {
-    const prev = tsdbSeason((new Date().getFullYear() - 1) + '-06-01');
-    events = events.concat(await runBatches(leagues.map(l => () => fetchLeagueSeason(l, prev)), 6));
-  }
-
   // 3) Filtres : compétition choisie + texte sur équipes/ligue
   const srcCount = { tsdb: 0, of: 0, fd: 0, ss: 0 };
   events.forEach(ev => { if (ev._source === 'of') srcCount.of++; else if (ev._source === 'fd') srcCount.fd++; else if (ev._source === 'ss') srcCount.ss++; else srcCount.tsdb++; });
@@ -1438,6 +1458,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const vEl = document.getElementById('appVersion');
   if (vEl) vEl.textContent = 'v' + APP_VERSION;
+  const vEl2 = document.getElementById('appVersionTitle');
+  if (vEl2) vEl2.textContent = 'v' + APP_VERSION;
 
   switchView('dashboard');
 });

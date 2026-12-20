@@ -8,6 +8,8 @@ const ASSETS = [
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
+  './data/of-ucl.json', './data/of-wc.json', './data/of-euro.json', './data/of-copa.json',
+  './data/of-bundesliga.json', './data/of-laliga.json', './data/of-seriea.json', './data/of-epl.json',
 ];
 
 self.addEventListener('install', (event) => {
