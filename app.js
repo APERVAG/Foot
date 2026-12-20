@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.1.3';
+const APP_VERSION = '2.1.4';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -1030,6 +1030,7 @@ async function fillFromEvent(ev) {
   }
   const ok = Object.entries(bilan).filter(([, v]) => v).map(([k]) => ({ details: 'détails', compos: 'compos', stats: 'stats', timeline: 'fil du match', classement: 'classement' }[k]));
   box.innerHTML = '<p class="text-[10px] text-muted mb-1">Sources récupérées : ' + (ok.length ? '✅ ' + ok.join(', ') : '⚠️ aucune (sources indisponibles — réessaie dans 30 s)') + '</p>'
+  const tabsMsg = (bilan.compos ? '3(compos) ' : '') + (bilan.timeline ? '4(fil) ' : '') + (bilan.stats ? '5(stats) ' : '');
     + '<p class="text-[11px] text-accent font-bold">✅ Onglet 1 rempli. Détails: ' + (tabsMsg || 'non dispo pour ce match (source 📜)') + ' — Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
     + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>' + '<p class="mt-1"><button type="button" id="retryDetailsBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold border border-[var(--border-card)] hover:border-[var(--accent)] transition">🔄 Retirer les détails (si throttlé)</button></p>';
   const rb = box.querySelector('#retryDetailsBtn');
@@ -1037,7 +1038,6 @@ async function fillFromEvent(ev) {
   dbg('remplissage terminé OK');
   if (bilan.compos || bilan.stats || bilan.timeline) switchTab('lineups');
   else switchTab('identity');
-  const tabsMsg = (bilan.compos ? '3(compos) ' : '') + (bilan.timeline ? '4(fil) ' : '') + (bilan.stats ? '5(stats) ' : '');
   dbg('onglets remplis: ' + (tabsMsg || 'aucun détail riche'));
   } catch (err) {
     dbg('ERREUR fillFromEvent: ' + (err && err.stack || err));
