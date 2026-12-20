@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -541,26 +541,30 @@ function tsdbSeason(dateStr) {
   return start + '-' + (start + 1);
 }
 
-async function tsdbGet(path, retry) {
-  const res = await fetch(TSDB + path);
-  if (!res.ok && retry) {
-    await new Promise(r => setTimeout(r, 1200));
-    return tsdbGet(path, false);
+async function tsdbGet(path, attempt) {
+  attempt = attempt === undefined ? 2 : attempt;
+  let res;
+  try { res = await fetch(TSDB + path); } catch (e) { res = null; }
+  if (res && res.ok) {
+    const txt = await res.text();
+    try { return JSON.parse(txt); } catch (e) { /* tombe dans le retry */ }
   }
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const txt = await res.text();
-  try { return JSON.parse(txt); } catch (e) { throw new Error('réponse invalide'); }
+  if (attempt > 0) {
+    await new Promise(r => setTimeout(r, 1500));
+    return tsdbGet(path, attempt - 1);
+  }
+  throw new Error('source indisponible');
 }
 
 async function fetchLeagueSeason(league, season) {
-  const data = await tsdbGet('eventsseason.php?id=' + league.id + '&s=' + encodeURIComponent(season), true);
+  const data = await tsdbGet('eventsseason.php?id=' + league.id + '&s=' + encodeURIComponent(season));
   return (data.events || [])
     .filter(ev => !ev.strSport || ev.strSport === 'Soccer')
     .map(ev => Object.assign({}, ev, { _league: league, _season: season }));
 }
 
 async function fetchDayEvents(dateStr) {
-  const data = await tsdbGet('eventsday.php?d=' + dateStr + '&s=Soccer', true);
+  const data = await tsdbGet('eventsday.php?d=' + dateStr + '&s=Soccer');
   return (data.events || [])
     .filter(ev => !ev.strSport || ev.strSport === 'Soccer')
     .map(ev => Object.assign({}, ev, { _league: { id: ev.idLeague, label: ev.strLeague || 'Compétition' }, _season: '' }));
@@ -704,7 +708,8 @@ async function fillFromEvent(ev) {
     g(f.elements['homeHt'], ev.htHome);
     g(f.elements['awayHt'], ev.htAway);
   }
-  box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails (stade, ville, arbitre, affluence, compos)…</p>';
+  const bilan = { details: false, compos: false, stats: false, timeline: false, classement: false };
+  box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails multi-sources (stade, arbitre, compos, stats, fil du match, classement)…</p>';
   try {
     if (ev._source === 'fd' && ev._fdId) {
       const d = await fdMatchDetails(ev._fdId);
@@ -724,6 +729,7 @@ async function fillFromEvent(ev) {
     g(f.elements['attendance'], d.strAttendance ? String(d.strAttendance).replace(/[^0-9]/g, ' ') : '');
     if (d.strLeague) g(f.elements['competition'], d.strLeague);
     if (d.intRound) g(f.elements['round'], 'Journée ' + d.intRound);
+    bilan.details = true;
     if (ev._source !== 'fd' && ev._source !== 'of') {
       const sl = await tsdbGet('lookuplineup.php?id=' + ev.idEvent);
       const lu = sl.lineup || [];
@@ -731,6 +737,7 @@ async function fillFromEvent(ev) {
       const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
       if (home.length) f.elements['homeLineup'].value = home.join('\n');
       if (away.length) f.elements['awayLineup'].value = away.join('\n');
+      if (home.length || away.length) bilan.compos = true;
       // Statistiques du match
       try {
         const ss = await tsdbGet('lookupeventstats.php?id=' + ev.idEvent);
@@ -747,6 +754,7 @@ async function fillFromEvent(ev) {
           }
         });
       } catch (e) {}
+      if (f.elements['statShotsHome'].value !== '0' || f.elements['statPossHome'].value !== '50') bilan.stats = true;
       // Timeline (buts, cartons, changements) -> onglet Fil du match
       try {
         const tl = await tsdbGet('lookuptimeline.php?id=' + ev.idEvent);
@@ -758,7 +766,7 @@ async function fillFromEvent(ev) {
           team: String(t.strHome) === 'Yes' ? 'home' : 'away',
           detail: (t.strAssist ? 'passeur : ' + t.strAssist + ' — ' : '') + (t.strTimelineDetail || ''),
         })).filter(e => e.minute);
-        if (evs.length) renderEventsInputs(evs);
+        if (evs.length) { renderEventsInputs(evs); bilan.timeline = true; }
       } catch (e) {}
       // Classement de la saison (contexte avant le match)
       try {
@@ -771,17 +779,41 @@ async function fillFromEvent(ev) {
             return rn && nn && (rn.includes(nn) || nn.includes(rn));
           });
           const h = find(ev.strHomeTeam), a = find(ev.strAwayTeam);
-          if (h || a) pendingEnrich.context = {
+          if (h || a) { bilan.classement = true; pendingEnrich.context = {
             league: ev.strLeague || (ev._league && ev._league.label) || '',
             season: season,
             home: h ? { team: h.strTeam, rank: h.intRank, points: h.intPoints, played: h.intPlayed } : null,
             away: a ? { team: a.strTeam, rank: a.intRank, points: a.intPoints, played: a.intPlayed } : null,
-          };
+          }; }
         }
       } catch (e) {}
     }
     }
   } catch (e) { /* détails partiels : on garde ce qu'on a */ }
+  // Matchs historiques (openfootball) : tenter football-data (si clé) par équipes + saison
+  if (ev._source === 'of' && fdKey()) {
+    const year = parseInt((ev.dateEvent || '').slice(0, 4), 10);
+    for (const code of ['CL', 'WC', 'EC', 'FL1', 'PL', 'PD', 'SA', 'BL1']) {
+      const list = await fdMatches(code, year);
+      const hit = list.find(m =>
+        normalizeStr(m.strHomeTeam).includes(normalizeStr(ev.strHomeTeam)) && normalizeStr(m.strAwayTeam).includes(normalizeStr(ev.strAwayTeam))
+        && (!ev.dateEvent || m.dateEvent === ev.dateEvent || Math.abs(new Date(m.dateEvent) - new Date(ev.dateEvent)) < 864e5));
+      if (hit) {
+        g(f.elements['referee'], '');
+        const d = await fdMatchDetails(hit._fdId);
+        if (d) {
+          g(f.elements['stadium'], d.venue && d.venue.name);
+          g(f.elements['city'], d.venue && d.venue.city);
+          const refs = (d.referees || []).map(r => r.name).filter(Boolean);
+          if (refs.length) g(f.elements['referee'], refs.join(', '));
+          g(f.elements['attendance'], d.attendance ? String(d.attendance) : '');
+          if (d.matchday) g(f.elements['round'], 'Journée ' + d.matchday);
+          bilan.details = true;
+        }
+        break;
+      }
+    }
+  }
   // Couleurs, entraîneurs, stade de repli via la base de référence locale
   const m = { homeName: f.elements['homeName'].value, awayName: f.elements['awayName'].value };
   const ref = autoCompleteMatch(m);
@@ -797,7 +829,9 @@ async function fillFromEvent(ev) {
   }
   const hs = ev.intHomeScore !== null && ev.intHomeScore !== undefined ? ev.intHomeScore : '';
   const as = ev.intAwayScore !== null && ev.intAwayScore !== undefined ? ev.intAwayScore : '';
-  box.innerHTML = '<p class="text-[11px] text-accent font-bold">✅ Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
+  const ok = Object.entries(bilan).filter(([, v]) => v).map(([k]) => ({ details: 'détails', compos: 'compos', stats: 'stats', timeline: 'fil du match', classement: 'classement' }[k]));
+  box.innerHTML = '<p class="text-[10px] text-muted mb-1">Sources récupérées : ' + (ok.length ? '✅ ' + ok.join(', ') : '⚠️ aucune (sources indisponibles — réessaie dans 30 s)') + '</p>'
+    + '<p class="text-[11px] text-accent font-bold">✅ Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
     + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>';
 }
 
