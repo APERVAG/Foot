@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -10,6 +10,7 @@ let matches = [];
 let editingId = null;
 let currentView = 'dashboard';
 let currentSheetId = null;
+let pendingEnrich = {};
 
 /* ---------- Utilitaires ---------- */
 function uid() {
@@ -730,6 +731,54 @@ async function fillFromEvent(ev) {
       const away = lu.filter(p => String(p.strHomeTeam) !== '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
       if (home.length) f.elements['homeLineup'].value = home.join('\n');
       if (away.length) f.elements['awayLineup'].value = away.join('\n');
+      // Statistiques du match
+      try {
+        const ss = await tsdbGet('lookupeventstats.php?id=' + ev.idEvent);
+        const STAT_MAP = { 'shots': 'statShots', 'total shots': 'statShots', 'shots on goal': 'statSot', 'possession': 'statPoss', 'corners': 'statCorners', 'fouls': 'statFouls', 'offsides': 'statOffsides' };
+        (ss.eventstats || []).forEach(st => {
+          const key = STAT_MAP[normalizeStr(st.strStat)];
+          if (!key) return;
+          if (key === 'statPoss') {
+            if (st.intHome) f.elements['statPossHome'].value = String(st.intHome).replace('%', '').trim();
+            if (st.intAway) f.elements['statPossAway'].value = String(st.intAway).replace('%', '').trim();
+          } else {
+            if (st.intHome !== null && st.intHome !== undefined && st.intHome !== '') f.elements[key + 'Home'].value = st.intHome;
+            if (st.intAway !== null && st.intAway !== undefined && st.intAway !== '') f.elements[key + 'Away'].value = st.intAway;
+          }
+        });
+      } catch (e) {}
+      // Timeline (buts, cartons, changements) -> onglet Fil du match
+      try {
+        const tl = await tsdbGet('lookuptimeline.php?id=' + ev.idEvent);
+        const TYPE_MAP = { 'goal': 'goal', 'penalty': 'pen', 'own goal': 'own', 'yellow card': 'yellow', 'red card': 'red', 'substitution': 'sub', 'var': 'var' };
+        const evs = (tl.timeline || []).map(t => ({
+          minute: t.intTime || '',
+          type: TYPE_MAP[normalizeStr(t.strTimeline)] || 'goal',
+          player: t.strPlayer || '',
+          team: String(t.strHome) === 'Yes' ? 'home' : 'away',
+          detail: (t.strAssist ? 'passeur : ' + t.strAssist + ' — ' : '') + (t.strTimelineDetail || ''),
+        })).filter(e => e.minute);
+        if (evs.length) renderEventsInputs(evs);
+      } catch (e) {}
+      // Classement de la saison (contexte avant le match)
+      try {
+        const season = ev._season || tsdbSeason(ev.dateEvent || '');
+        if (ev._league && ev._league.id && season) {
+          const tb = await tsdbGet('lookuptable.php?l=' + ev._league.id + '&s=' + encodeURIComponent(season));
+          const rows = tb.table || [];
+          const find = name => rows.find(r => {
+            const rn = normalizeStr(r.strTeam || ''), nn = normalizeStr(name || '');
+            return rn && nn && (rn.includes(nn) || nn.includes(rn));
+          });
+          const h = find(ev.strHomeTeam), a = find(ev.strAwayTeam);
+          if (h || a) pendingEnrich.context = {
+            league: ev.strLeague || (ev._league && ev._league.label) || '',
+            season: season,
+            home: h ? { team: h.strTeam, rank: h.intRank, points: h.intPoints, played: h.intPlayed } : null,
+            away: a ? { team: a.strTeam, rank: a.intRank, points: a.intPoints, played: a.intPlayed } : null,
+          };
+        }
+      } catch (e) {}
     }
     }
   } catch (e) { /* détails partiels : on garde ce qu'on a */ }
@@ -748,7 +797,7 @@ async function fillFromEvent(ev) {
   }
   const hs = ev.intHomeScore !== null && ev.intHomeScore !== undefined ? ev.intHomeScore : '';
   const as = ev.intAwayScore !== null && ev.intAwayScore !== undefined ? ev.intAwayScore : '';
-  box.innerHTML = '<p class="text-[11px] text-accent font-bold">✅ « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
+  box.innerHTML = '<p class="text-[11px] text-accent font-bold">✅ Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
     + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>';
 }
 
@@ -846,7 +895,7 @@ function buildA4Sheet(m) {
     <div class="fm-card flex items-center justify-between">
       <div>
         <div class="text-[9px] font-bold text-muted uppercase tracking-widest">${esc(m.competition || 'Match amical')}${m.round ? ' • ' + esc(m.round) : ''}</div>
-        <div class="text-[10px] text-muted mt-0.5">${fmtDate(m.date)}${m.time ? ' à ' + esc(m.time) : ''}${m.weather ? ' • ' + esc(m.weather) : ''}</div>
+        <div class="text-[10px] text-muted mt-0.5">${fmtDate(m.date)}${m.time ? ' à ' + esc(m.time) : ''}</div>
       </div>
       ${m.rating ? `<div class="text-right"><div class="text-lg font-black text-accent">${esc(m.rating)}<span class="text-xs text-muted">/10</span></div><div class="text-[8px] text-muted uppercase">Ma note</div></div>` : ''}
     </div>
@@ -879,6 +928,12 @@ function buildA4Sheet(m) {
         ${m.ticketPrice ? `<div class="text-[9px] text-muted">Billet : ${esc(m.ticketPrice)} €</div>` : ''}
       </div>
     </div>
+
+    ${m.context ? `<div class="fm-card">
+      <div class="text-[8px] font-bold text-muted uppercase tracking-wider mb-1.5">📊 Contexte — classement ${esc(m.context.league || '')} ${esc(m.context.season || '')}</div>
+      <div class="flex items-center justify-between text-[9px]"><span class="font-bold">${esc(m.context.home ? m.context.home.team : m.homeName)}</span><span class="text-muted">#${esc(m.context.home ? m.context.home.rank : '?')} • ${esc(m.context.home ? m.context.home.points : '?')} pts${m.context.home && m.context.home.played ? ' (' + esc(m.context.home.played) + ' j)' : ''}</span></div>
+      <div class="flex items-center justify-between text-[9px]"><span class="font-bold">${esc(m.context.away ? m.context.away.team : m.awayName)}</span><span class="text-muted">#${esc(m.context.away ? m.context.away.rank : '?')} • ${esc(m.context.away ? m.context.away.points : '?')} pts${m.context.away && m.context.away.played ? ' (' + esc(m.context.away.played) + ' j)' : ''}</span></div>
+    </div>` : ''}
 
     ${buildPitch(m)}
 
@@ -962,6 +1017,7 @@ function openSheet(id) {
    ============================================================ */
 function openForm(id) {
   editingId = id;
+  pendingEnrich = {};
   const modal = document.getElementById('matchFormModal');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
@@ -991,7 +1047,7 @@ function resetForm() {
 function fillForm(m) {
   if (!m) return;
   const f = document.getElementById('matchForm');
-  const fields = ['competition','round','referee','date','time','weather','homeName','homeColor','homeScore','homeHt','homeCoach','awayName','awayColor','awayScore','awayHt','awayCoach','stadium','city','attendance','stand','seat','ticketPrice','homeLineup','awayLineup','homeSubs','awaySubs','rating','notes','statPossHome','statPossAway','statShotsHome','statShotsAway','statSotHome','statSotAway','statCornersHome','statCornersAway','statFoulsHome','statFoulsAway','statOffsidesHome','statOffsidesAway'];
+  const fields = ['competition','round','referee','date','time','homeName','homeColor','homeScore','homeHt','homeCoach','awayName','awayColor','awayScore','awayHt','awayCoach','stadium','city','attendance','stand','seat','ticketPrice','homeLineup','awayLineup','homeSubs','awaySubs','rating','notes','statPossHome','statPossAway','statShotsHome','statShotsAway','statSotHome','statSotAway','statCornersHome','statCornersAway','statFoulsHome','statFoulsAway','statOffsidesHome','statOffsidesAway'];
   fields.forEach(name => { if (f.elements[name] && m[name] !== undefined) f.elements[name].value = m[name]; });
   const hf = f.querySelector('[data-lineup-select="home"]'); if (hf && m.homeFormation) hf.value = m.homeFormation;
   const af = f.querySelector('[data-lineup-select="away"]'); if (af && m.awayFormation) af.value = m.awayFormation;
@@ -1070,6 +1126,7 @@ function saveForm(e) {
     statOffsidesHome: g('statOffsidesHome') || '0', statOffsidesAway: g('statOffsidesAway') || '0',
     rating: g('rating'), notes: g('notes'),
   };
+  if (pendingEnrich.context) data.context = pendingEnrich.context;
   if (editingId) {
     const idx = matches.findIndex(m => m.id === editingId);
     if (idx >= 0) matches[idx] = data;
@@ -1207,7 +1264,6 @@ function demoMatch() {
     referee: 'Clément Turpin',
     date: '2025-03-16',
     time: '20:45',
-    weather: '🌙 12°C, frais',
     homeName: 'Paris SG',
     homeColor: '#004170',
     homeScore: '3',
