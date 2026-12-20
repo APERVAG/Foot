@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -403,6 +403,76 @@ function autoCompleteMatch(m) {
 const TSDB = 'https://www.thesportsdb.com/api/v1/json/123/';
 
 /* football-data.org : source historique (clé API gratuite, à renseigner dans le formulaire) */
+/* openfootball (GitHub raw, CORS *) : source HISTORIQUE keyless — CdM 1930+, Euro 1960+, C1 2011+, ... */
+const OF_RAW = 'https://raw.githubusercontent.com/openfootball/';
+const OF_GHAPI = 'https://api.github.com/repos/openfootball/';
+const OF_SOURCES = [
+  { key: 'ucl',    label: 'Ligue des Champions', tsdbId: '4480', repo: 'champions-league', file: 'cl.txt',     kind: 'season' },
+  { key: 'wc',     label: 'Coupe du Monde FIFA', tsdbId: '4429', repo: 'worldcup',        file: 'cup.txt',    kind: 'year' },
+  { key: 'euro',   label: 'UEFA Euro',           tsdbId: '',      repo: 'euro',            file: 'euro.txt',   kind: 'year' },
+  { key: 'copa',   label: 'Copa América',        tsdbId: '',      repo: 'copa-america',    file: 'cup.txt',    kind: 'year' },
+  { key: 'bundes', label: 'Bundesliga',          tsdbId: '4331', repo: 'deutschland',     file: '1-bundesliga.txt', kind: 'season' },
+  { key: 'laliga', label: 'La Liga',             tsdbId: '4335', repo: 'espana',          file: 'laliga.txt',  kind: 'season' },
+  { key: 'seriea', label: 'Serie A',             tsdbId: '4332', repo: 'italy',           file: 'seriea.txt',  kind: 'season' },
+  { key: 'epl',    label: 'Premier League',      tsdbId: '4328', repo: 'england',         file: 'england.txt', kind: 'season' },
+];
+const OF_MONTHS = { Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12' };
+const _ofFolderCache = {};
+async function ofFolder(src, year) {
+  const ck = src.repo + ':' + year;
+  if (_ofFolderCache[ck]) return _ofFolderCache[ck];
+  if (src.kind === 'season') {
+    const f = year + '-' + String(year + 1).slice(2);
+    _ofFolderCache[ck] = f; return f;
+  }
+  try {
+    const res = await fetch(OF_GHAPI + src.repo + '/contents/');
+    const list = await res.json();
+    const hit = (list || []).find(e => e.name && e.name.startsWith(String(year)));
+    const f = hit ? hit.name : String(year);
+    _ofFolderCache[ck] = f; return f;
+  } catch (e) { return String(year); }
+}
+function parseOFText(txt, src, year) {
+  const evs = [];
+  let curDate = null;
+  const lines = txt.split(/\r?\n/);
+  lines.forEach((ln, i) => {
+    const dm = ln.match(/^\s{2,}\w{3}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})\s*$/);
+    if (dm) {
+      curDate = dm[3] + '-' + OF_MONTHS[dm[1]] + '-' + dm[2].padStart(2, '0');
+      return;
+    }
+    const mm = ln.match(/^\s+(\d{2}:\d{2})\s+(.+?)\s+v\s+(.+?)\s+(\d+)-(\d+)(?:\s+\((\d+)-(\d+)\))?\s*$/);
+    if (mm && curDate) {
+      const clean = t => t.replace(/\s*\([A-Z]{2,3}\)\s*$/, '').trim();
+      evs.push({
+        idEvent: 'of-' + src.key + '-' + year + '-' + i,
+        _source: 'of',
+        strEvent: clean(mm[2]) + ' vs ' + clean(mm[3]),
+        dateEvent: curDate, strTime: mm[1],
+        strHomeTeam: clean(mm[2]), strAwayTeam: clean(mm[3]),
+        intHomeScore: parseInt(mm[4], 10), intAwayScore: parseInt(mm[5], 10),
+        htHome: mm[6] !== undefined ? parseInt(mm[6], 10) : null,
+        htAway: mm[7] !== undefined ? parseInt(mm[7], 10) : null,
+        strVenue: '', strLeague: src.label, intRound: null,
+        idLeague: src.tsdbId || src.key,
+        _league: { id: src.tsdbId || src.key, label: src.label },
+        _season: String(year),
+      });
+    }
+  });
+  return evs;
+}
+async function fetchOF(src, year) {
+  const folder = await ofFolder(src, year);
+  const url = OF_RAW + src.repo + '/master/' + folder + '/' + src.file;
+  const res = await fetch(url);
+  if (!res.ok) return [];
+  const txt = await res.text();
+  return parseOFText(txt, src, year);
+}
+
 const FD_API = 'https://api.football-data.org/v4/';
 const FD_CODES = {
   '4334': 'FL1', '4328': 'PL', '4335': 'PD', '4332': 'SA', '4331': 'BL1',
@@ -558,6 +628,17 @@ async function searchRealMatches() {
   }
   const leagueEvents = await runBatches(leagues.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
   events = events.concat(leagueEvents);
+  // 2c) Source historique keyless openfootball (CdM 1930+, Euro 1960+, C1 2011+...)
+  {
+    let ofList = OF_SOURCES;
+    if (compId) ofList = OF_SOURCES.filter(s => s.tsdbId === compId);
+    else if (q) {
+      const hit = OF_SOURCES.filter(s => normalizeStr(s.label).includes(q) || q.includes(normalizeStr(s.label).split(' ')[0]));
+      if (hit.length) ofList = hit.concat(OF_SOURCES.filter(s => !hit.includes(s)));
+    }
+    const ofEvents = await runBatches(ofList.map(s => () => fetchOF(s, seasonYear)), 4);
+    events = events.concat(ofEvents);
+  }
   if (!refDate && !events.length) {
     const prev = tsdbSeason((new Date().getFullYear() - 1) + '-06-01');
     events = events.concat(await runBatches(leagues.map(l => () => fetchLeagueSeason(l, prev)), 6));
@@ -617,6 +698,10 @@ async function fillFromEvent(ev) {
   g(f.elements['competition'], ev.strLeague || (ev._league && ev._league.label) || '');
   g(f.elements['round'], ev.intRound ? 'Journée ' + ev.intRound : '');
   g(f.elements['stadium'], ev.strVenue || '');
+  if (ev._source === 'of') {
+    g(f.elements['homeHt'], ev.htHome);
+    g(f.elements['awayHt'], ev.htAway);
+  }
   box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails (stade, ville, arbitre, affluence, compos)…</p>';
   try {
     if (ev._source === 'fd' && ev._fdId) {
@@ -628,7 +713,7 @@ async function fillFromEvent(ev) {
         if (refs.length) g(f.elements['referee'], refs.join(', '));
         g(f.elements['attendance'], d.attendance ? String(d.attendance) : '');
       }
-    } else {
+    } else if (ev._source !== 'of') {
     const s = await tsdbGet('lookupevent.php?id=' + ev.idEvent);
     const d = (s.events && s.events[0]) || {};
     g(f.elements['stadium'], d.strVenue || ev.strVenue);
@@ -637,7 +722,7 @@ async function fillFromEvent(ev) {
     g(f.elements['attendance'], d.strAttendance ? String(d.strAttendance).replace(/[^0-9]/g, ' ') : '');
     if (d.strLeague) g(f.elements['competition'], d.strLeague);
     if (d.intRound) g(f.elements['round'], 'Journée ' + d.intRound);
-    if (ev._source !== 'fd') {
+    if (ev._source !== 'fd' && ev._source !== 'of') {
       const sl = await tsdbGet('lookuplineup.php?id=' + ev.idEvent);
       const lu = sl.lineup || [];
       const home = lu.filter(p => String(p.strHomeTeam) === '1').map(p => (p.strPosition ? p.strPosition + ': ' : '') + (p.strPlayer || '')).filter(Boolean);
