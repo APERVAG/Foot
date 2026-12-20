@@ -1,9 +1,10 @@
-const CACHE = 'carnet-de-stade-v1';
+const CACHE = 'carnet-de-stade-v2';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './reference-data.js',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
@@ -23,6 +24,7 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+/* NETWORK-FIRST : toujours la version à jour en ligne, cache en secours hors-ligne */
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -30,17 +32,14 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const fetched = fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE).then((cache) => cache.put(req, clone));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fetched;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(req, clone));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });
