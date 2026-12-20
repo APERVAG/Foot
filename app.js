@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.1.2';
+const APP_VERSION = '2.1.3';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -547,6 +547,19 @@ async function ssTournamentSearch(label, year, q) {
   }
   return out;
 }
+async function ssFindEvent(home, away, date, leagueLabel) {
+  const year = parseInt((date || '').slice(0, 4), 10);
+  if (!year) return null;
+  const cand = await ssTournamentSearch(leagueLabel || home, year, home).catch(() => []);
+  const nh = normalizeStr(home), na = normalizeStr(away);
+  const d0 = date ? new Date(date + 'T00:00:00').getTime() : null;
+  return cand.find(e => {
+    const h = normalizeStr(e.strHomeTeam), a = normalizeStr(e.strAwayTeam);
+    const teamsOk = (h.includes(nh) || nh.includes(h)) && (a.includes(na) || na.includes(a));
+    const dateOk = !d0 || Math.abs(new Date(e.dateEvent + 'T00:00:00').getTime() - d0) < 2 * 86400000;
+    return teamsOk && dateOk;
+  }) || null;
+}
 async function ssEnrich(ev, f, bilan) {
   const id = ev._ssId;
   const [lu, st, inc] = await Promise.allSettled([
@@ -871,7 +884,17 @@ async function fillFromEvent(ev) {
   box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails multi-sources (stade, arbitre, compos, stats, fil du match, classement)…</p>';
   await new Promise(r => setTimeout(r, 800));
   if (ev._source === 'ss') {
-    try { await ssEnrich(ev, f, bilan); } catch (e) {}
+    try { await ssEnrich(ev, f, bilan); } catch (e) { dbg('ssEnrich: ' + e.message); }
+  }
+  if (ev._source === 'of') {
+    // chercher le même match dans SofaScore pour compos/stats/incidents
+    try {
+      const ssEv = await ssFindEvent(ev.strHomeTeam, ev.strAwayTeam, ev.dateEvent, (ev._league && ev._league.label) || '');
+      if (ssEv) {
+        dbg('match OF trouvé aussi dans SofaScore id=' + ssEv._ssId + ' -> détails riches');
+        await ssEnrich(ssEv, f, bilan);
+      } else { dbg('match OF non trouvé dans SofaScore (pas de détails dispos)'); }
+    } catch (e) { dbg('ssFindEvent: ' + e.message); }
   }
   try {
     if (ev._source === 'fd' && ev._fdId) {
@@ -1007,11 +1030,15 @@ async function fillFromEvent(ev) {
   }
   const ok = Object.entries(bilan).filter(([, v]) => v).map(([k]) => ({ details: 'détails', compos: 'compos', stats: 'stats', timeline: 'fil du match', classement: 'classement' }[k]));
   box.innerHTML = '<p class="text-[10px] text-muted mb-1">Sources récupérées : ' + (ok.length ? '✅ ' + ok.join(', ') : '⚠️ aucune (sources indisponibles — réessaie dans 30 s)') + '</p>'
-    + '<p class="text-[11px] text-accent font-bold">✅ Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
+    + '<p class="text-[11px] text-accent font-bold">✅ Onglet 1 rempli. Détails: ' + (tabsMsg || 'non dispo pour ce match (source 📜)') + ' — Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
     + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>' + '<p class="mt-1"><button type="button" id="retryDetailsBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold border border-[var(--border-card)] hover:border-[var(--accent)] transition">🔄 Retirer les détails (si throttlé)</button></p>';
   const rb = box.querySelector('#retryDetailsBtn');
   if (rb) rb.addEventListener('click', () => { if (lastEvent) fillFromEvent(lastEvent); });
   dbg('remplissage terminé OK');
+  if (bilan.compos || bilan.stats || bilan.timeline) switchTab('lineups');
+  else switchTab('identity');
+  const tabsMsg = (bilan.compos ? '3(compos) ' : '') + (bilan.timeline ? '4(fil) ' : '') + (bilan.stats ? '5(stats) ' : '');
+  dbg('onglets remplis: ' + (tabsMsg || 'aucun détail riche'));
   } catch (err) {
     dbg('ERREUR fillFromEvent: ' + (err && err.stack || err));
     box.innerHTML = '<p class="text-[11px]" style="color:#ff6b6b">❌ Erreur: ' + esc(err && err.message || err) + ' — ouvre le panneau 🐞 pour le détail.</p>';
