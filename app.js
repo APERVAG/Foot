@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.1.5';
+const APP_VERSION = '2.1.6';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -478,10 +478,29 @@ const SS_API = 'https://api.sofascore.com/api/v1/';
 const SS_HEADERS = { 'Accept': 'application/json' };
 /* id tournoi SofaScore -> id ligue TheSportsDB (filtre compétition) : 7 = UEFA Champions League */
 const SS_TOURNAMENT_TO_TSDB = { '7': '4480' };
+/* Repli CORS : si l'appel direct à api.sofascore.com est bloqué par le navigateur
+   (CORS) ou le réseau, on retry via un proxy CORS public. Les requêtes transitent
+   alors par ce tiers — à éviter si tu préfères, dis-le-moi et on supprimera. */
+const SS_PROXIES = [
+  u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
+  u => 'https://corsproxy.io/?url=' + encodeURIComponent(u),
+];
 async function ssGet(path) {
-  const res = await fetch(SS_API + path, { headers: SS_HEADERS });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
+  const url = SS_API + path;
+  try {
+    const res = await fetch(url, { headers: SS_HEADERS });
+    if (res.ok) return res.json();
+    dbg('SofaScore HTTP ' + res.status + ' sur ' + path);
+    throw new Error('HTTP ' + res.status);
+  } catch (e) { dbg('SofaScore direct KO (' + path + ') : ' + (e && e.message || e)); }
+  for (const px of SS_PROXIES) {
+    try {
+      const res = await fetch(px(url));
+      if (!res.ok) { dbg('SofaScore proxy HTTP ' + res.status + ' sur ' + path); continue; }
+      return JSON.parse(await res.text());
+    } catch (e) { dbg('SofaScore proxy KO (' + path + ') : ' + (e && e.message || e)); }
+  }
+  throw new Error('SofaScore inaccessible: ' + path);
 }
 function ssEventToEv(e) {
   const ts = e.startTimestamp ? new Date(e.startTimestamp * 1000) : null;
@@ -555,6 +574,7 @@ async function ssFindEvent(home, away, date, leagueLabel) {
   if (!year) return null;
   const nh = normalizeStr(home), na = normalizeStr(away);
   const targetTs = date ? new Date(date + 'T00:00:00').getTime() / 1000 : null;
+  const deadline = Date.now() + 25000;
 
   // Requêtes « tournoi » candidates : nom anglais SofaScore d'abord, puis le label brut.
   // (chercher un nom d'équipe ici faisait échouer tout l'appel : fallback attrapaít l'équipe -> 404)
@@ -572,6 +592,7 @@ async function ssFindEvent(home, away, date, leagueLabel) {
   if (!queries.length) { pushQ(home); pushQ(away); }
 
   for (const tq of queries) {
+    if (Date.now() > deadline) { dbg('ssFindEvent: délai dépassé (' + tq + ')'); break; }
     try {
       const s = await ssGet('search/all?q=' + encodeURIComponent(tq));
       const items = (s.results || []).map(r => r.entity || r);
@@ -584,6 +605,7 @@ async function ssFindEvent(home, away, date, leagueLabel) {
       for (const sea of seas) {
         // events/last : pages du plus récent au plus ancien -> arrêt dès qu'on dépasse la date cible
         for (let p = 0; p < 30; p++) {
+          if (Date.now() > deadline) { dbg('ssFindEvent: délai dépassé page ' + p); break; }
           let d;
           try { d = await ssGet('unique-tournament/' + t.id + '/season/' + sea.id + '/events/last/' + p); }
           catch (e) { break; }
@@ -821,14 +843,15 @@ async function searchRealMatches() {
   const leagueEvents = await runBatches(leagues.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
   events = events.concat(leagueEvents);
   // 2a) SofaScore : recherche par équipe (récents) + par tournoi/saison (historique)
+  const ssTimeout = p => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('délai SofaScore dépassé')), 8000))]);
   try {
-    events = events.concat(await ssSearch(q, refDate));
-  } catch (e) {}
+    events = events.concat(await ssTimeout(ssSearch(q, refDate)));
+  } catch (e) { dbg('ssSearch: ' + (e && e.message || e)); }
   try {
     const label = compId ? (TSDB_LEAGUES.find(l => l.id === compId) || {}).label : '';
-    if (label && seasonYear) events = events.concat(await ssTournamentSearch(label, seasonYear, q));
-    else if (q && seasonYear) events = events.concat(await ssTournamentSearch(q, seasonYear, q));
-  } catch (e) {}
+    if (label && seasonYear) events = events.concat(await ssTimeout(ssTournamentSearch(label, seasonYear, q)));
+    else if (q && seasonYear) events = events.concat(await ssTimeout(ssTournamentSearch(q, seasonYear, q)));
+  } catch (e) { dbg('ssTournamentSearch: ' + (e && e.message || e)); }
   // 2c) Base locale embarquée (data/of-*.json, ~8700 matchs, instantané/hors-ligne)
   {
     const OF_INDEX_KEYS = { '4480': 'ucl', '4429': 'wc', '4331': 'bundesliga', '4335': 'laliga', '4332': 'seriea', '4328': 'epl' };
