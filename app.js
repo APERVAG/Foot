@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.9.2';
+const APP_VERSION = '1.9.3';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -1336,6 +1336,13 @@ document.addEventListener('DOMContentLoaded', () => {
   initTheme();
 
   document.getElementById('themeToggleBtn').addEventListener('click', toggleTheme);
+  document.getElementById('clearCacheBtn').addEventListener('click', async () => {
+    if (!confirm('Vider le cache et recharger la dernière version ?')) return;
+    try { if ('serviceWorker' in navigator) { const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.unregister(); } } catch (e) {}
+    try { if (window.caches) { const ks = await caches.keys(); for (const k of ks) await caches.delete(k); } } catch (e) {}
+    localStorage.removeItem(THEME_KEY);
+    location.reload(true);
+  });
   document.getElementById('openFormNewBtn').addEventListener('click', () => openForm(null));
   document.getElementById('closeFormModalBtn').addEventListener('click', closeForm);
   document.getElementById('cancelFormBtn').addEventListener('click', closeForm);
