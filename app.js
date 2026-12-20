@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.1.2';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -697,6 +697,15 @@ async function loadOFIndex(key) {
   }
   return _ofIndexCache[key];
 }
+function dbg(msg) {
+  try {
+    const p = document.getElementById('debugPanel');
+    if (p) { p.textContent += new Date().toLocaleTimeString() + '  ' + msg + '\n'; p.scrollTop = p.scrollHeight; }
+    console.log('[dbg]', msg);
+  } catch (e) {}
+}
+window.addEventListener('error', e => dbg('ERREUR: ' + e.message + ' @ ' + (e.filename || '') + ':' + (e.lineno || '')));
+window.addEventListener('unhandledrejection', e => dbg('PROMISE rejetée: ' + (e.reason && e.reason.message || e.reason)));
 const _searchCache = {};
 async function searchRealMatches() {
   const q = normalizeStr(document.getElementById('matchSearchInput').value);
@@ -712,6 +721,7 @@ async function searchRealMatches() {
     return;
   }
   box.innerHTML = '<p class="text-[11px] text-muted">🔎 Recherche en cours...</p>';
+  dbg('recherche lancée q=' + q + ' comp=' + compId + ' saison=' + seasonSel + ' date=' + singleDate);
 
   let events = [];
 
@@ -811,6 +821,7 @@ async function searchRealMatches() {
   found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
   _searchCache[JSON.stringify([q, compId, seasonSel, singleDate, from, to])] = found.slice(0, 40);
   const tag = ' — sources: TSDB ' + srcCount.tsdb + ' • openfootball ' + srcCount.of + (srcCount.fd ? ' • football-data ' + srcCount.fd : '') + (srcCount.ss ? ' • SofaScore ' + srcCount.ss : '');
+  dbg('résultats: ' + found.length + ' (' + tag + ')');
   renderSearchResults(found.slice(0, 40), box, q || (compId ? 'compétition' : 'recherche') + tag);
 }
 
@@ -837,7 +848,9 @@ function renderSearchResults(list, box, q) {
 }
 
 async function fillFromEvent(ev) {
+  dbg('clic match: ' + (ev.strHomeTeam || '?') + ' vs ' + (ev.strAwayTeam || '?') + ' source=' + (ev._source || 'tsdb') + ' id=' + ev.idEvent);
   lastEvent = ev;
+  try {
   const box = document.getElementById('matchSearchResults');
   const f = document.getElementById('matchForm');
   const g = (el, v) => { if (el && v !== undefined && v !== null && v !== '') el.value = v; };
@@ -998,6 +1011,11 @@ async function fillFromEvent(ev) {
     + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>' + '<p class="mt-1"><button type="button" id="retryDetailsBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold border border-[var(--border-card)] hover:border-[var(--accent)] transition">🔄 Retirer les détails (si throttlé)</button></p>';
   const rb = box.querySelector('#retryDetailsBtn');
   if (rb) rb.addEventListener('click', () => { if (lastEvent) fillFromEvent(lastEvent); });
+  dbg('remplissage terminé OK');
+  } catch (err) {
+    dbg('ERREUR fillFromEvent: ' + (err && err.stack || err));
+    box.innerHTML = '<p class="text-[11px]" style="color:#ff6b6b">❌ Erreur: ' + esc(err && err.message || err) + ' — ouvre le panneau 🐞 pour le détail.</p>';
+  }
 }
 
 /* ============================================================
@@ -1395,6 +1413,10 @@ document.addEventListener('DOMContentLoaded', () => {
   initTheme();
 
   document.getElementById('themeToggleBtn').addEventListener('click', toggleTheme);
+  document.getElementById('debugToggleBtn').addEventListener('click', () => {
+    const p = document.getElementById('debugPanel');
+    p.style.display = p.style.display === 'none' ? 'block' : 'none';
+  });
   document.getElementById('clearCacheBtn').addEventListener('click', async () => {
     if (!confirm('Vider le cache et recharger la dernière version ?')) return;
     try { if ('serviceWorker' in navigator) { const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.unregister(); } } catch (e) {}
