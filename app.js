@@ -292,7 +292,7 @@ function populateFilters() {
    ============================================================ */
 const EXCEL_MAP = {
   date: ['date', 'jour'], time: ['heure', 'horaire'], competition: ['competition', 'compétition', 'competition'],
-  round: ['journee', 'journée', 'phase', 'round'], referee: ['arbitre', 'referee'], weather: ['meteo', 'météo', 'weather'],
+  round: ['journee', 'journée', 'phase', 'round'], referee: ['arbitre', 'referee'],
   homeName: ['equipe domicile', 'équipe domicile', 'domicile', 'home', 'home team', 'equipe 1'],
   homeScore: ['score domicile', 'score dom', 'home score', 'but domicile'], homeHt: ['mt domicile', 'mi-temps domicile', 'ht home'],
   homeCoach: ['entraineur domicile', 'coach domicile', 'coach home', 'entraineur 1'],
@@ -335,7 +335,7 @@ function importExcelFile(file) {
         const m = {
           id: uid(),
           date: g('date'), time: g('time'), competition: g('competition'), round: g('round'),
-          referee: g('referee'), weather: g('weather'),
+          referee: g('referee'),
           homeName: home || 'Domicile', homeScore: g('homeScore') || '0', homeHt: g('homeHt') || '0',
           homeCoach: g('homeCoach'), homeColor: '#60df70',
           awayName: away || 'Extérieur', awayScore: g('awayScore') || '0', awayHt: g('awayHt') || '0',
@@ -1106,7 +1106,7 @@ function saveForm(e) {
   const data = {
     id: editingId || uid(),
     competition: g('competition'), round: g('round'), referee: g('referee'),
-    date: g('date'), time: g('time'), weather: g('weather'),
+    date: g('date'), time: g('time'),
     homeName: g('homeName'), homeColor: f.elements['homeColor'].value,
     homeScore: g('homeScore') || '0', homeHt: g('homeHt') || '0', homeCoach: g('homeCoach'),
     awayName: g('awayName'), awayColor: f.elements['awayColor'].value,
