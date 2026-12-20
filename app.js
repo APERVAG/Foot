@@ -438,9 +438,10 @@ function parseOFText(txt, src, year) {
   let curDate = null;
   const lines = txt.split(/\r?\n/);
   lines.forEach((ln, i) => {
-    const dm = ln.match(/^\s{2,}\w{3}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})\s*$/);
+    const dm = ln.match(/^\s*\w{3}\s+(?:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})|(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec))\s+(\d{4})\s*$/);
     if (dm) {
-      curDate = dm[3] + '-' + OF_MONTHS[dm[1]] + '-' + dm[2].padStart(2, '0');
+      const mon = dm[1] || dm[4], day = dm[2] || dm[3];
+      curDate = dm[5] + '-' + OF_MONTHS[mon] + '-' + day.padStart(2, '0');
       return;
     }
     const mm = ln.match(/^\s+(\d{2}:\d{2})\s+(.+?)\s+v\s+(.+?)\s+(\d+)-(\d+)(?:\s+\((\d+)-(\d+)\))?\s*$/);
