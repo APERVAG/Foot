@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '1.8.2';
+const APP_VERSION = '1.9.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -472,6 +472,94 @@ async function fetchOF(src, year) {
   return parseOFText(txt, src, year);
 }
 
+
+/* SofaScore API (keyless, CORS *) : résultats récents riches + détails (compos, stats, incidents, xG) */
+const SS_API = 'https://api.sofascore.com/api/v1/';
+const SS_HEADERS = { 'Accept': 'application/json' };
+async function ssGet(path) {
+  const res = await fetch(SS_API + path, { headers: SS_HEADERS });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+function ssEventToEv(e) {
+  const ts = e.startTimestamp ? new Date(e.startTimestamp * 1000) : null;
+  return {
+    idEvent: 'ss-' + e.id,
+    _source: 'ss',
+    strEvent: (e.homeTeam && e.homeTeam.name) + ' vs ' + (e.awayTeam && e.awayTeam.name),
+    dateEvent: ts ? ts.toISOString().slice(0, 10) : '',
+    strTime: ts ? ts.toISOString().slice(11, 16) : '',
+    strHomeTeam: e.homeTeam && e.homeTeam.name,
+    strAwayTeam: e.awayTeam && e.awayTeam.name,
+    intHomeScore: e.homeScore && e.homeScore.current !== undefined ? e.homeScore.current : null,
+    intAwayScore: e.awayScore && e.awayScore.current !== undefined ? e.awayScore.current : null,
+    htHome: e.homeScore && e.homeScore.period1 !== undefined ? e.homeScore.period1 : null,
+    htAway: e.awayScore && e.awayScore.period1 !== undefined ? e.awayScore.period1 : null,
+    strVenue: '', strLeague: e.tournament ? e.tournament.name : '',
+    intRound: e.roundInfo && e.roundInfo.round ? e.roundInfo.round : null,
+    idLeague: e.tournament && e.tournament.uniqueTournament ? e.tournament.uniqueTournament.id : '',
+    _league: { id: e.tournament && e.tournament.uniqueTournament ? String(e.tournament.uniqueTournament.id) : '', label: e.tournament ? e.tournament.name : '' },
+    _season: ts ? tsdbSeason(ts.toISOString().slice(0, 10)) : '',
+    _ssId: e.id,
+  };
+}
+async function ssSearch(q, refDate) {
+  if (!q) return [];
+  const s = await ssGet('search/all?q=' + encodeURIComponent(q));
+  const teams = ((s.results || []).filter(r => r.entityType === 'team' || r.type === 'team').map(r => r.entity || r).filter(t => t.id && t.name));
+  const uniq = [];
+  teams.forEach(t => { if (!uniq.find(u => u.id === t.id)) uniq.push(t); });
+  const out = [];
+  const fromTs = refDate ? new Date(refDate + 'T00:00:00').getTime() / 1000 : null;
+  for (const t of uniq.slice(0, 3)) {
+    for (let page = 0; page < 2; page++) {
+      const d = await ssGet('team/' + t.id + '/events/last/' + page);
+      (d.events || []).forEach(e => {
+        if (fromTs && e.startTimestamp < fromTs - 4 * 86400) return;
+        if (fromTs && e.startTimestamp > fromTs + 4 * 86400) return;
+        out.push(ssEventToEv(e));
+      });
+    }
+  }
+  return out;
+}
+async function ssEnrich(ev, f, bilan) {
+  const id = ev._ssId;
+  const [lu, st, inc] = await Promise.allSettled([
+    ssGet('event/' + id + '/lineups'),
+    ssGet('event/' + id + '/statistics'),
+    ssGet('event/' + id + '/incidents'),
+  ]);
+  if (lu.status === 'fulfilled' && lu.value) {
+    const pick = side => ((lu.value[side] && lu.value[side].players) || [])
+      .filter(p => p.player && p.player.name && (p.substitute === false || p.substitute === undefined))
+      .map(p => (p.player.shirtNumber ? p.player.shirtNumber + ' ' : '') + p.player.name);
+    const home = pick('home'), away = pick('away');
+    if (home.length) f.elements['homeLineup'].value = home.join('\n');
+    if (away.length) f.elements['awayLineup'].value = away.join('\n');
+    if (home.length || away.length) bilan.compos = true;
+  }
+  if (st.status === 'fulfilled' && st.value) {
+    const items = [];
+    (st.value.statistics || []).forEach(p => (p.groups || []).forEach(g => (g.statisticsItems || []).forEach(i => items.push(i))));
+    const get = k => { const it = items.find(i => i.key === k); return it ? { h: it.home, a: it.away } : null; };
+    const set = (k, field) => { const v = get(k); if (v) { if (v.h !== undefined && v.h !== null) f.elements[field + 'Home'].value = String(v.h).replace('%', '').trim(); if (v.a !== undefined && v.a !== null) f.elements[field + 'Away'].value = String(v.a).replace('%', '').trim(); } };
+    set('totalShots', 'statShots'); set('shotsOnGoal', 'statSot'); set('cornerKicks', 'statCorners'); set('fouls', 'statFouls'); set('offsides', 'statOffsides'); set('possession', 'statPoss');
+    if (get('totalShots') || get('possession')) bilan.stats = true;
+  }
+  if (inc.status === 'fulfilled' && inc.value) {
+    const evs = (inc.value.incidents || []).filter(i => i.time !== undefined && (i.incidentType === 'goal' || i.incidentType === 'card' || i.incidentType === 'substitution'))
+      .map(i => ({
+        minute: i.time,
+        type: i.incidentType === 'goal' ? 'goal' : i.incidentType === 'card' ? (i.incidentClass === 'red' ? 'red' : 'yellow') : 'sub',
+        player: (i.player && i.player.name) || '',
+        team: i.isHome ? 'home' : 'away',
+        detail: i.incidentClass === 'red' ? 'carton rouge' : i.incidentType === 'card' ? 'carton jaune' : (i.incidentType === 'goal' ? 'but' : 'changement'),
+      }));
+    if (evs.length) { renderEventsInputs(evs); bilan.timeline = true; }
+  }
+}
+
 const FD_API = 'https://api.football-data.org/v4/';
 const FD_CODES = {
   '4334': 'FL1', '4328': 'PL', '4335': 'PD', '4332': 'SA', '4331': 'BL1',
@@ -633,6 +721,11 @@ async function searchRealMatches() {
   }
   const leagueEvents = await runBatches(leagues.map(l => () => fetchLeagueSeason(l, seasons[0])), 6);
   events = events.concat(leagueEvents);
+  // 2a) SofaScore : recherche par équipe (résultats récents, détails riches)
+  try {
+    const ssEvents = await ssSearch(q, refDate);
+    events = events.concat(ssEvents);
+  } catch (e) {}
   // 2c) Source historique keyless openfootball (CdM 1930+, Euro 1960+, C1 2011+...)
   {
     let ofList = OF_SOURCES;
@@ -650,8 +743,8 @@ async function searchRealMatches() {
   }
 
   // 3) Filtres : compétition choisie + texte sur équipes/ligue
-  const srcCount = { tsdb: 0, of: 0, fd: 0 };
-  events.forEach(ev => { if (ev._source === 'of') srcCount.of++; else if (ev._source === 'fd') srcCount.fd++; else srcCount.tsdb++; });
+  const srcCount = { tsdb: 0, of: 0, fd: 0, ss: 0 };
+  events.forEach(ev => { if (ev._source === 'of') srcCount.of++; else if (ev._source === 'fd') srcCount.fd++; else if (ev._source === 'ss') srcCount.ss++; else srcCount.tsdb++; });
   const seen = new Set();
   const found = [];
   events.forEach(ev => {
@@ -668,7 +761,7 @@ async function searchRealMatches() {
     found.push(ev);
   });
   found.sort((a, b) => (b.dateEvent || '').localeCompare(a.dateEvent || ''));
-  const tag = ' — sources: TSDB ' + srcCount.tsdb + ' • openfootball ' + srcCount.of + (srcCount.fd ? ' • football-data ' + srcCount.fd : '');
+  const tag = ' — sources: TSDB ' + srcCount.tsdb + ' • openfootball ' + srcCount.of + (srcCount.fd ? ' • football-data ' + srcCount.fd : '') + (srcCount.ss ? ' • SofaScore ' + srcCount.ss : '');
   renderSearchResults(found.slice(0, 40), box, q || (compId ? 'compétition' : 'recherche') + tag);
 }
 
@@ -683,7 +776,7 @@ function renderSearchResults(list, box, q) {
     const time = (ev.strTime || '').slice(0, 5).replace(':', 'h');
     const played = ev.intHomeScore !== null && ev.intHomeScore !== undefined;
     const leagueLabel = ev.strLeague || (ev._league && ev._league.label) || '';
-    const srcTag = ev._source === 'of' ? '📜' : ev._source === 'fd' ? '🔑' : '🌐';
+    const srcTag = ev._source === 'of' ? '📜' : ev._source === 'fd' ? '🔑' : ev._source === 'ss' ? '⚽' : '🌐';
     return '<button type="button" data-ev-idx="' + i + '" class="w-full text-left px-2 py-1.5 rounded-lg border border-[var(--border-card)] hover:border-[var(--accent)] transition mb-1">'
       + '<div class="text-[11px] font-bold">' + esc(ev.strHomeTeam || '?') + ' ' + hs + ' - ' + as + ' ' + esc(ev.strAwayTeam || '?') + '</div>'
       + '<div class="text-[10px] text-muted">' + srcTag + ' ' + esc(leagueLabel) + ' • ' + esc(ev.dateEvent || '') + (time ? ' ' + time : '') + (ev.intRound ? ' • J' + esc(ev.intRound) : '') + (ev.strVenue ? ' • 🏟️ ' + esc(ev.strVenue) : '') + ' • ' + (played ? '✅ joué' : '📅 à venir') + '</div>'
@@ -708,13 +801,16 @@ async function fillFromEvent(ev) {
   g(f.elements['competition'], ev.strLeague || (ev._league && ev._league.label) || '');
   g(f.elements['round'], ev.intRound ? 'Journée ' + ev.intRound : '');
   g(f.elements['stadium'], ev.strVenue || '');
-  if (ev._source === 'of') {
+  if (ev._source === 'of' || ev._source === 'ss') {
     g(f.elements['homeHt'], ev.htHome);
     g(f.elements['awayHt'], ev.htAway);
   }
   const bilan = { details: false, compos: false, stats: false, timeline: false, classement: false };
   box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails multi-sources (stade, arbitre, compos, stats, fil du match, classement)…</p>';
   await new Promise(r => setTimeout(r, 800));
+  if (ev._source === 'ss') {
+    try { await ssEnrich(ev, f, bilan); } catch (e) {}
+  }
   try {
     if (ev._source === 'fd' && ev._fdId) {
       const d = await fdMatchDetails(ev._fdId);
