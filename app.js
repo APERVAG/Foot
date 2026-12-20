@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.1.4';
+const APP_VERSION = '2.1.5';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -476,6 +476,8 @@ async function fetchOF(src, year) {
 /* SofaScore API (keyless, CORS *) : résultats récents riches + détails (compos, stats, incidents, xG) */
 const SS_API = 'https://api.sofascore.com/api/v1/';
 const SS_HEADERS = { 'Accept': 'application/json' };
+/* id tournoi SofaScore -> id ligue TheSportsDB (filtre compétition) : 7 = UEFA Champions League */
+const SS_TOURNAMENT_TO_TSDB = { '7': '4480' };
 async function ssGet(path) {
   const res = await fetch(SS_API + path, { headers: SS_HEADERS });
   if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -533,8 +535,9 @@ async function ssTournamentSearch(label, year, q) {
   const tq = SS_TOURNAMENT_QUERIES[label] || label;
   const s = await ssGet('search/all?q=' + encodeURIComponent(q || tq));
   const items = (s.results || []).map(r => r.entity || r);
-  let t = items.find(x => String(x.entityType || x.type || '').includes('tournament') && x.id);
-  if (!t && q) t = items.find(x => x.id && x.name);
+  // On ne retient QUE les entités tournoi : avec un nom d'équipe en q, un fallback
+  // générique attraperait l'équipe, puis unique-tournament/<idEquipe>/seasons renverrait 404.
+  const t = items.find(x => String(x.entityType || x.type || '').toLowerCase().includes('tournament') && x.id);
   if (!t) return [];
   const seasons = await ssGet('unique-tournament/' + t.id + '/seasons');
   const sea = (seasons.seasons || []).find(x => x.year === year);
@@ -550,15 +553,57 @@ async function ssTournamentSearch(label, year, q) {
 async function ssFindEvent(home, away, date, leagueLabel) {
   const year = parseInt((date || '').slice(0, 4), 10);
   if (!year) return null;
-  const cand = await ssTournamentSearch(leagueLabel || home, year, home).catch(() => []);
   const nh = normalizeStr(home), na = normalizeStr(away);
-  const d0 = date ? new Date(date + 'T00:00:00').getTime() : null;
-  return cand.find(e => {
-    const h = normalizeStr(e.strHomeTeam), a = normalizeStr(e.strAwayTeam);
-    const teamsOk = (h.includes(nh) || nh.includes(h)) && (a.includes(na) || na.includes(a));
-    const dateOk = !d0 || Math.abs(new Date(e.dateEvent + 'T00:00:00').getTime() - d0) < 2 * 86400000;
-    return teamsOk && dateOk;
-  }) || null;
+  const targetTs = date ? new Date(date + 'T00:00:00').getTime() / 1000 : null;
+
+  // Requêtes « tournoi » candidates : nom anglais SofaScore d'abord, puis le label brut.
+  // (chercher un nom d'équipe ici faisait échouer tout l'appel : fallback attrapaít l'équipe -> 404)
+  const queries = [];
+  const pushQ = s => { const v = (s || '').trim(); if (v && !queries.includes(v)) queries.push(v); };
+  const label = leagueLabel || '';
+  pushQ(SS_TOURNAMENT_QUERIES[label] || '');
+  const low = normalizeStr(label);
+  if (low.includes('champions league') || low.includes('ligue des champions')) pushQ('UEFA Champions League');
+  if (low.includes('europa league') || low.includes('ligue europa')) pushQ('UEFA Europa League');
+  if (low.includes('world cup') || low.includes('coupe du monde')) pushQ('FIFA World Cup');
+  if (low.includes('euro')) pushQ('UEFA Euro');
+  if (low.includes('copa america')) pushQ('Copa America');
+  pushQ(label);
+  if (!queries.length) { pushQ(home); pushQ(away); }
+
+  for (const tq of queries) {
+    try {
+      const s = await ssGet('search/all?q=' + encodeURIComponent(tq));
+      const items = (s.results || []).map(r => r.entity || r);
+      const t = items.find(x => String(x.entityType || x.type || '').toLowerCase().includes('tournament') && x.id);
+      if (!t) continue;
+      const seasons = await ssGet('unique-tournament/' + t.id + '/seasons');
+      // SofaScore nomme la saison par son année de début (2019-20 -> year 2019) :
+      // on essaie year et year-1 (match de janvier 2020, etc.)
+      const seas = (seasons.seasons || []).filter(x => x.year === year || x.year === year - 1);
+      for (const sea of seas) {
+        // events/last : pages du plus récent au plus ancien -> arrêt dès qu'on dépasse la date cible
+        for (let p = 0; p < 30; p++) {
+          let d;
+          try { d = await ssGet('unique-tournament/' + t.id + '/season/' + sea.id + '/events/last/' + p); }
+          catch (e) { break; }
+          const evs = d.events || [];
+          if (!evs.length) break;
+          const hit = evs.find(e => {
+            const h = normalizeStr(e.homeTeam && e.homeTeam.name), a = normalizeStr(e.awayTeam && e.awayTeam.name);
+            const teamsOk = (h.includes(nh) || nh.includes(h)) && (a.includes(na) || na.includes(a));
+            const dateOk = !targetTs || Math.abs((e.startTimestamp || 0) - targetTs) < 2 * 86400;
+            return teamsOk && dateOk;
+          });
+          if (hit) return ssEventToEv(hit);
+          const oldest = evs.reduce((m, e) => Math.min(m, e.startTimestamp || Infinity), Infinity);
+          if (targetTs && oldest < targetTs - 2 * 86400) break;
+          await new Promise(r => setTimeout(r, 120));
+        }
+      }
+    } catch (e) { /* candidat suivant */ }
+  }
+  return null;
 }
 async function ssEnrich(ev, f, bilan) {
   const id = ev._ssId;
@@ -822,7 +867,8 @@ async function searchRealMatches() {
     if (!ev.idEvent || seen.has(ev.idEvent)) return;
     if (compId) {
       const evLeague = String(ev.idLeague || (ev._league && ev._league.id) || '');
-      if (evLeague !== String(compId) && evLeague !== String(FD_CODES[compId] || '')) return;
+      const ssMapped = ev._source === 'ss' ? SS_TOURNAMENT_TO_TSDB[evLeague] : null;
+      if (evLeague !== String(compId) && evLeague !== String(FD_CODES[compId] || '') && ssMapped !== String(compId)) return;
     }
     const hn = normalizeStr(ev.strHomeTeam || '');
     const an = normalizeStr(ev.strAwayTeam || '');
