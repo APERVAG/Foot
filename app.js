@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.2.1';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -835,8 +835,8 @@ async function espnEnrich(found, f, bilan, ev) {
 const ESPN_COMPETITIONS = [
   { slug: 'uefa.nations', label: 'Ligue des nations' },
   { slug: 'fifa.friendly', label: 'Matchs amicaux' },
-  { slug: 'uefa.intertoto', label: 'Coupe Intertoto' },
-  { slug: 'fra.coupe_de_la_ligue', label: 'Coupe de la Ligue' },
+  { slug: 'uefa.intertoto', label: 'Coupe Intertoto', lastSeason: 2008 },
+  { slug: 'fra.coupe_de_la_ligue', label: 'Coupe de la Ligue', lastSeason: 2020 },
 ];
 function espnCompLabel(slug) {
   const c = ESPN_COMPETITIONS.find(x => x.slug === slug);
@@ -1161,7 +1161,14 @@ async function searchRealMatches() {
   // 2) Recherche par ligue/saison (cœur réduit pour préserver le quota API)
   const refDate = singleDate || from || '';
   const seasons = refDate ? [tsdbSeason(refDate)] : [tsdbSeason('')];
-  const seasonYear = seasonSel ? parseInt(seasonSel, 10) : (refDate ? parseInt(refDate.slice(0, 4), 10) : new Date().getFullYear());
+  let seasonYear = seasonSel ? parseInt(seasonSel, 10) : (refDate ? parseInt(refDate.slice(0, 4), 10) : new Date().getFullYear());
+  if (!seasonSel && !refDate && compId) {
+    const ecAuto = ESPN_COMPETITIONS.find(c => c.slug === compId);
+    if (ecAuto && ecAuto.lastSeason) {
+      seasonYear = ecAuto.lastSeason;
+      dbg('saison auto : compétition terminée, dernière édition ' + seasonYear);
+    }
+  }
   // 2b) Source historique football-data.org si une clé est renseignée
   const fdLeagues = compId ? [compId] : Object.keys(FD_CODES);
   if (fdKey()) {
