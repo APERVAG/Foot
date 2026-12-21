@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.2.2';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -1219,6 +1219,13 @@ async function searchRealMatches() {
       if (!seasonYear) continue;
       try {
         const evs = await espnSeasonEvents(slug, seasonYear, labels[slug]);
+        // rattachement à la compétition TheSportsDB sélectionnée pour passer le filtre
+        if (compId && ESPN_TSDB_SLUGS[compId] === slug) {
+          evs.forEach(ev => {
+            ev.idLeague = compId;
+            ev._league = { id: compId, label: labels[slug] || ev.strLeague };
+          });
+        }
         events = events.concat(evs);
       } catch (e) { dbg('ESPN ' + slug + ' saison ' + seasonYear + ' KO : ' + (e && e.message || e)); }
     }
