@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -2173,7 +2173,7 @@ function xlNum(v) {
   return isFinite(n) && s !== '' ? n : String(v);
 }
 function xlList(v) {
-  return String(v || '').replace(/\s*\n\s*/g, ', ').replace(/\s*,\s*,+/g, ', ').trim();
+  return String(v || '').split(/[\n\r,;]+/).map(s => s.trim()).filter(Boolean).join(', ');
 }
 async function exportExcel() {
   if (!matches || !matches.length) { alert('Aucun match enregistré pour le moment.'); return; }
