@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.1.6';
+const APP_VERSION = '2.1.7';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -664,6 +664,162 @@ async function ssEnrich(ev, f, bilan) {
   }
 }
 
+/* ============================================================
+   ESPN (site.api.espn.com) — sans clé, CORS ouvert :
+   compositions, stats, fil du match, stade / arbitre / affluence
+   pour les matchs historiques openfootball.
+   ============================================================ */
+const ESPN_API = 'https://site.api.espn.com/apis/site/v2/sports/soccer/';
+const ESPN_LEAGUES = [
+  { re: /champions league|ligue des champions/i, slug: 'uefa.champions' },
+  { re: /europa league|ligue europa/i, slug: 'uefa.europa' },
+  { re: /world cup|coupe du monde/i, slug: 'fifa.world' },
+  { re: /copa america|copa américa/i, slug: 'conmebol.america' },
+  { re: /euro/i, slug: 'uefa.euro' },
+  { re: /bundesliga/i, slug: 'ger.1' },
+  { re: /la liga/i, slug: 'esp.1' },
+  { re: /serie a/i, slug: 'ita.1' },
+  { re: /premier league/i, slug: 'eng.1' },
+  { re: /ligue 1/i, slug: 'fra.1' },
+  { re: /eredivisie/i, slug: 'ned.1' },
+  { re: /primeira liga/i, slug: 'por.1' },
+  { re: /mls/i, slug: 'usa.1' },
+];
+function espnSlug(label) {
+  const l = label || '';
+  const hit = ESPN_LEAGUES.find(x => x.re.test(l));
+  return hit ? hit.slug : '';
+}
+async function espnGet(path) {
+  const url = ESPN_API + path;
+  try {
+    const res = await fetch(url);
+    if (res.ok) return await res.json();
+    dbg('ESPN HTTP ' + res.status + ' sur ' + path);
+  } catch (e) { dbg('ESPN direct KO (' + path + ') : ' + (e && e.message || e)); }
+  for (const px of SS_PROXIES) {
+    try {
+      const res = await fetch(px(url));
+      if (!res.ok) { dbg('ESPN proxy HTTP ' + res.status + ' sur ' + path); continue; }
+      return JSON.parse(await res.text());
+    } catch (e) { dbg('ESPN proxy KO (' + path + ') : ' + (e && e.message || e)); }
+  }
+  throw new Error('ESPN inaccessible: ' + path);
+}
+function sameTeamName(a, b) {
+  const na = normalizeStr(a), nb = normalizeStr(b);
+  if (!na || !nb) return false;
+  if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+  try {
+    const ta = findTeam(a), tb = findTeam(b);
+    if (ta && tb && ta === tb) return true;
+  } catch (e) {}
+  return false;
+}
+async function espnFindEvent(home, away, date, leagueLabel) {
+  const slug = espnSlug(leagueLabel);
+  if (!slug || !date) return null;
+  const base = new Date(date + 'T00:00:00');
+  if (isNaN(base.getTime())) return null;
+  // Les dates openfootball peuvent décaler d'un jour par rapport à l'UTC d'ESPN
+  const days = [-1, 0, 1].map(k => new Date(base.getTime() + k * 86400000).toISOString().slice(0, 10).replace(/-/g, ''));
+  for (const d of days) {
+    let j;
+    try { j = await espnGet(slug + '/scoreboard?dates=' + d); }
+    catch (e) { dbg('ESPN scoreboard ' + d + ' KO : ' + (e && e.message || e)); continue; }
+    for (const e of (j.events || [])) {
+      const comp = (e.competitions || [])[0] || {};
+      const cs = comp.competitors || [];
+      const hc = cs.find(c => c.homeAway === 'home') || cs[0];
+      const ac = cs.find(c => c.homeAway === 'away') || cs[1];
+      if (!hc || !ac) continue;
+      const hn = (hc.team && (hc.team.displayName || hc.team.name)) || '';
+      const an = (ac.team && (ac.team.displayName || ac.team.name)) || '';
+      if (sameTeamName(hn, home) && sameTeamName(an, away)) {
+        return { id: e.id, date: e.date, slug: slug, homeId: (hc.team && hc.team.id), awayId: (ac.team && ac.team.id), homeName: hn, awayName: an };
+      }
+    }
+  }
+  return null;
+}
+async function espnEnrich(found, f, bilan, ev) {
+  const sum = await espnGet(found.slug + '/summary?event=' + encodeURIComponent(found.id));
+  const g = (el, v) => { if (el && v !== undefined && v !== null && v !== '') el.value = v; };
+  // --- Stade, ville, affluence, arbitre ---
+  const gi = sum.gameInfo || {};
+  if (gi.venue) {
+    const v = gi.venue;
+    g(f.elements['stadium'], v.fullName || v.name || '');
+    const city = v.address && (v.address.city || v.address.summary);
+    if (city) g(f.elements['city'], city);
+  }
+  if (gi.attendance) g(f.elements['attendance'], String(gi.attendance).replace(/\B(?=(\d{3})+(?!\d))/g, ' '));
+  const offs = gi.officials || [];
+  const ref = offs.find(o => /referee|arbitre/i.test(String(((o.position && (o.position.name || o.position.displayName || o.position.text)) || '') + ' ' + ((o.position && o.position.abbreviation) || '')))) || offs[0];
+  if (ref) g(f.elements['referee'], ref.displayName || ref.fullName || (ref.athlete && ref.athlete.displayName) || '');
+  if (f.elements['stadium'].value || f.elements['referee'].value) bilan.details = true;
+  // --- Compositions + formations ---
+  const names = {};
+  const sides = {};
+  (sum.rosters || []).forEach(r => {
+    const rn = (r.team && (r.team.displayName || r.team.name)) || '';
+    const side = r.homeAway === 'away' ? 'away' : r.homeAway === 'home' ? 'home' : (sameTeamName(rn, ev.strAwayTeam) ? 'away' : 'home');
+    sides[side] = r;
+    (r.roster || []).forEach(p => { const a = p.athlete || {}; if (a.id && a.displayName) names[String(a.id)] = a.displayName; });
+  });
+  let nPlayers = 0;
+  ['home', 'away'].forEach(side => {
+    const r = sides[side];
+    if (!r) return;
+    const list = (r.roster || []).map(p => {
+      const a = p.athlete || {};
+      return { nm: a.displayName || a.fullName || a.shortName || '', jn: p.jersey || a.jersey || '', starter: p.starter === true };
+    }).filter(p => p.nm);
+    const xi = list.filter(p => p.starter);
+    const subs = list.filter(p => !p.starter);
+    if (xi.length) { f.elements[side + 'Lineup'].value = xi.map(p => (p.jn ? p.jn + ' ' : '') + p.nm).join('\n'); nPlayers += xi.length; }
+    if (subs.length) f.elements[side + 'Subs'].value = subs.map(p => (p.jn ? p.jn + ' ' : '') + p.nm).join('\n');
+    if (r.formation) {
+      const sel = f.querySelector('[data-lineup-select="' + side + '"]');
+      if (sel && Array.from(sel.options).some(o => o.value === r.formation)) sel.value = r.formation;
+    }
+  });
+  if (nPlayers) bilan.compos = true;
+  // --- Statistiques ---
+  const STAT = { totalShots: 'statShots', shotsOnTarget: 'statSot', possessionPct: 'statPoss', wonCorners: 'statCorners', foulsCommitted: 'statFouls', offsides: 'statOffsides' };
+  let nStats = 0;
+  ((sum.boxscore && sum.boxscore.teams) || []).forEach((t, i) => {
+    const tid = t.team && String(t.team.id);
+    const side = (tid && String(tid) === String(found.awayId)) ? 'away' : (tid && String(tid) === String(found.homeId)) ? 'home' : (i === 0 ? 'home' : 'away');
+    (t.statistics || []).forEach(s => {
+      const key = STAT[s.name];
+      if (!key) return;
+      const v = String(s.displayValue === undefined ? '' : s.displayValue).replace('%', '').trim();
+      if (!v || !/^-?\d+(\.\d+)?$/.test(v)) return;
+      const el = f.elements[key + (side === 'away' ? 'Away' : 'Home')];
+      if (el) { el.value = v; nStats++; }
+    });
+  });
+  if (nStats) bilan.stats = true;
+  // --- Fil du match ---
+  const evs = [];
+  (sum.keyEvents || []).forEach(k => {
+    const t = String((k.type && k.type.text) || '').toLowerCase();
+    let type = '';
+    if (/goal|but/.test(t)) type = 'goal';
+    else if (/yellow|jaune/.test(t)) type = 'yellow';
+    else if (/red|rouge/.test(t)) type = 'red';
+    else if (/substitut|substitution|replacement/.test(t)) type = 'sub';
+    else if (/penalt/.test(t)) type = 'pen';
+    if (!type) return;
+    const minute = String((k.clock && k.clock.displayValue) || '').replace(/[^0-9+]/g, '');
+    const parts = k.participants || [];
+    const player = parts.map(p => names[String(p.athlete && p.athlete.id)]).filter(Boolean).join(' / ');
+    const side = String(k.team && k.team.id) === String(found.awayId) ? 'away' : 'home';
+    evs.push({ minute: minute, type: type, player: player, team: side, detail: k.text ? String(k.text).slice(0, 160) : '' });
+  });
+  if (evs.length) { renderEventsInputs(evs); bilan.timeline = true; }
+}
 const FD_API = 'https://api.football-data.org/v4/';
 const FD_CODES = {
   '4334': 'FL1', '4328': 'PL', '4335': 'PD', '4332': 'SA', '4331': 'BL1',
@@ -956,14 +1112,26 @@ async function fillFromEvent(ev) {
     try { await ssEnrich(ev, f, bilan); } catch (e) { dbg('ssEnrich: ' + e.message); }
   }
   if (ev._source === 'of') {
-    // chercher le même match dans SofaScore pour compos/stats/incidents
+    // 1) ESPN (sans clé, CORS ouvert) : compos, stats, fil du match, stade/arbitre/affluence
+    let rich = false;
     try {
-      const ssEv = await ssFindEvent(ev.strHomeTeam, ev.strAwayTeam, ev.dateEvent, (ev._league && ev._league.label) || '');
-      if (ssEv) {
-        dbg('match OF trouvé aussi dans SofaScore id=' + ssEv._ssId + ' -> détails riches');
-        await ssEnrich(ssEv, f, bilan);
-      } else { dbg('match OF non trouvé dans SofaScore (pas de détails dispos)'); }
-    } catch (e) { dbg('ssFindEvent: ' + e.message); }
+      const found = await espnFindEvent(ev.strHomeTeam, ev.strAwayTeam, ev.dateEvent, (ev._league && ev._league.label) || ev.strLeague || '');
+      if (found) {
+        dbg('match OF trouvé dans ESPN id=' + found.id + ' (' + found.slug + ') -> détails riches');
+        await espnEnrich(found, f, bilan, ev);
+        rich = !!(bilan.compos || bilan.stats || bilan.timeline || bilan.details);
+      } else { dbg("match OF absent d'ESPN — repli SofaScore"); }
+    } catch (e) { dbg('ESPN: ' + (e && e.message || e)); }
+    // 2) Repli SofaScore
+    if (!rich) {
+      try {
+        const ssEv = await ssFindEvent(ev.strHomeTeam, ev.strAwayTeam, ev.dateEvent, (ev._league && ev._league.label) || '');
+        if (ssEv) {
+          dbg('match OF trouvé aussi dans SofaScore id=' + ssEv._ssId + ' -> détails riches');
+          await ssEnrich(ssEv, f, bilan);
+        } else { dbg('match OF non trouvé dans SofaScore non plus'); }
+      } catch (e) { dbg('ssFindEvent: ' + (e && e.message || e)); }
+    }
   }
   try {
     if (ev._source === 'fd' && ev._fdId) {
