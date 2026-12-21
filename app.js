@@ -1135,8 +1135,10 @@ async function searchRealMatches() {
     events = events.concat(await ssTimeout(ssSearch(q, refDate)));
   } catch (e) { dbg('ssSearch: ' + (e && e.message || e)); }
   try {
+    const espnComp = compId && ESPN_COMPETITIONS.some(c => c.slug === compId);
     const label = compId ? (TSDB_LEAGUES.find(l => l.id === compId) || {}).label : '';
-    if (label && seasonYear) events = events.concat(await ssTimeout(ssTournamentSearch(label, seasonYear, q)));
+    if (espnComp) { dbg('SofaScore: compétition ESPN, recherche par tournoi ignorée'); }
+    else if (label && seasonYear) events = events.concat(await ssTimeout(ssTournamentSearch(label, seasonYear, q)));
     else if (q && seasonYear) events = events.concat(await ssTimeout(ssTournamentSearch(q, seasonYear, q)));
   } catch (e) { dbg('ssTournamentSearch: ' + (e && e.message || e)); }
   // 2b-bis) ESPN : compétitions absentes des autres sources (Ligue des nations, amicaux, Intertoto, Coupe de la Ligue)
