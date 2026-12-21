@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -2428,17 +2428,67 @@ function exportJson() {
   URL.revokeObjectURL(a.href);
 }
 
+function askImportMode(count) {
+  return new Promise(resolve => {
+    const modal = document.getElementById('importModal');
+    const txt = document.getElementById('importModalText');
+    const bMerge = document.getElementById('importMergeBtn');
+    const bReplace = document.getElementById('importReplaceBtn');
+    const bCancel = document.getElementById('importCancelBtn');
+    if (!modal || !txt || !bMerge || !bReplace || !bCancel) {
+      resolve(confirm('Le fichier contient ' + count + ' match(s). Remplacer tout le carnet actuel (' + matches.length + ' match(s)) ?'));
+      return;
+    }
+    txt.textContent = 'Le fichier contient ' + count + ' match(s), ton carnet en compte ' + matches.length
+      + '. « Fusionner » ajoute les nouveaux matchs et ignore les doublons (même date et mêmes équipes), sans rien perdre.';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    const done = mode => { modal.classList.add('hidden'); modal.classList.remove('flex'); resolve(mode); };
+    bMerge.onclick = () => done('merge');
+    bReplace.onclick = () => done('replace');
+    bCancel.onclick = () => done('cancel');
+  });
+}
+function importPairKey(m) {
+  return matchPairKey({ strHomeTeam: (m && m.homeName) || '', strAwayTeam: (m && m.awayName) || '' }) + '|' + ((m && m.date) || '');
+}
+function mergeImported(list) {
+  let added = 0, updated = 0, skipped = 0;
+  const existingKeys = {};
+  matches.forEach(m => { existingKeys[importPairKey(m)] = true; });
+  (list || []).forEach(m => {
+    if (!m || typeof m !== 'object' || (!m.homeName && !m.awayName)) { skipped++; return; }
+    if (!m.id) m.id = uid();
+    const idx = matches.findIndex(x => x.id === m.id);
+    if (idx >= 0) { matches[idx] = m; updated++; return; }
+    const key = importPairKey(m);
+    if (existingKeys[key]) { skipped++; return; }
+    existingKeys[key] = true;
+    matches.push(m);
+    added++;
+  });
+  saveMatches();
+  renderDashboard(); renderMatchesList(); renderSheetView(); renderStats(); renderStoragePanel();
+  return { added: added, updated: updated, skipped: skipped };
+}
 function importJson(file) {
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
       const data = JSON.parse(reader.result);
-      if (Array.isArray(data)) {
+      if (!Array.isArray(data)) { alert('Format JSON invalide.'); return; }
+      const mode = await askImportMode(data.length);
+      if (mode === 'cancel') return;
+      if (mode === 'replace') {
+        if (!confirm('Remplacer les ' + matches.length + ' match(s) du carnet par les ' + data.length + ' du fichier ? Cette action est définitive.')) return;
         matches = data;
         saveMatches();
-        renderDashboard(); renderMatchesList(); renderSheetView(); renderStats();
-        renderStoragePanel();
-      } else { alert('Format JSON invalide.'); }
+        renderDashboard(); renderMatchesList(); renderSheetView(); renderStats(); renderStoragePanel();
+        alert(data.length + ' match(s) importés (remplacement complet).');
+        return;
+      }
+      const res = mergeImported(data);
+      alert('Fusion terminée : ' + res.added + ' match(s) ajouté(s), ' + res.updated + ' mis à jour, ' + res.skipped + ' ignoré(s).');
     } catch (e) { alert('Erreur de lecture du fichier JSON.'); }
   };
   reader.readAsText(file);
