@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.5.1';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -1053,6 +1053,12 @@ const ESPN_TEAM_LEAGUES = [
   'fra.coupe_de_la_ligue', 'uefa.intertoto',
 ];
 const ESPN_TEAMS_CACHE_KEY = 'espnTeamsCache_v1';
+/* Requête directe, sans repli proxy : sert à balayer l'index des clubs sans ralentir la recherche */
+async function espnGetQuick(path) {
+  const res = await fetch(ESPN_API + path);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return await res.json();
+}
 let _espnTeams = null;
 function espnTeamsLoad() {
   if (_espnTeams) return _espnTeams;
@@ -1066,7 +1072,7 @@ async function espnLeagueTeams(slug) {
   const cache = espnTeamsLoad();
   const hit = cache[slug];
   if (hit && hit.teams && (Date.now() - (hit.t || 0)) < 30 * 86400000) return hit.teams;
-  const j = await espnGet(slug + '/teams');
+  const j = await espnGetQuick(slug + '/teams');
   const teams = [];
   const arr = ((((j || {}).sports || [])[0] || {}).leagues || [])[0] || {};
   (arr.teams || []).forEach(x => {
