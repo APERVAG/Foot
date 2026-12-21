@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.1.7';
+const APP_VERSION = '2.1.8';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -736,7 +736,9 @@ async function espnFindEvent(home, away, date, leagueLabel) {
       const hn = (hc.team && (hc.team.displayName || hc.team.name)) || '';
       const an = (ac.team && (ac.team.displayName || ac.team.name)) || '';
       if (sameTeamName(hn, home) && sameTeamName(an, away)) {
-        return { id: e.id, date: e.date, slug: slug, homeId: (hc.team && hc.team.id), awayId: (ac.team && ac.team.id), homeName: hn, awayName: an };
+        const cv = comp.venue || {};
+        return { id: e.id, date: e.date, slug: slug, homeId: (hc.team && hc.team.id), awayId: (ac.team && ac.team.id), homeName: hn, awayName: an,
+          venue: cv.fullName || cv.name || '', city: (cv.address && cv.address.city) || '', attendance: comp.attendance || null };
       }
     }
   }
@@ -754,7 +756,11 @@ async function espnEnrich(found, f, bilan, ev) {
     if (city) g(f.elements['city'], city);
   }
   if (gi.attendance) g(f.elements['attendance'], String(gi.attendance).replace(/\B(?=(\d{3})+(?!\d))/g, ' '));
-  const offs = gi.officials || [];
+  const hc0 = ((sum.header && sum.header.competitions) || [])[0] || {};
+  if (!f.elements['stadium'].value && found.venue) g(f.elements['stadium'], found.venue);
+  if (!f.elements['city'].value && found.city) g(f.elements['city'], found.city);
+  if (!f.elements['attendance'].value && found.attendance) g(f.elements['attendance'], String(found.attendance).replace(/\B(?=(\d{3})+(?!\d))/g, ' '));
+  const offs = gi.officials || hc0.officials || [];
   const ref = offs.find(o => /referee|arbitre/i.test(String(((o.position && (o.position.name || o.position.displayName || o.position.text)) || '') + ' ' + ((o.position && o.position.abbreviation) || '')))) || offs[0];
   if (ref) g(f.elements['referee'], ref.displayName || ref.fullName || (ref.athlete && ref.athlete.displayName) || '');
   if (f.elements['stadium'].value || f.elements['referee'].value) bilan.details = true;
