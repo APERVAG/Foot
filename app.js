@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.5.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -949,9 +949,19 @@ const ESPN_COMPETITIONS = [
   { slug: 'uefa.intertoto', label: 'Coupe Intertoto', lastSeason: 2008 },
   { slug: 'fra.coupe_de_la_ligue', label: 'Coupe de la Ligue', lastSeason: 2020 },
 ];
+const ESPN_SLUG_LABELS = {
+  'fra.1': 'Ligue 1', 'eng.1': 'Premier League', 'esp.1': 'La Liga', 'ita.1': 'Serie A', 'ger.1': 'Bundesliga',
+  'ned.1': 'Eredivisie', 'por.1': 'Liga Portugal', 'tur.1': 'Süper Lig', 'bel.1': 'Pro League',
+  'sco.1': 'Scottish Premiership', 'gre.1': 'Super League Grèce', 'den.1': 'Superliga danoise',
+  'swe.1': 'Allsvenskan', 'ukr.1': 'Premier League ukrainienne', 'rus.1': 'Premier League russe',
+  'usa.1': 'MLS', 'mex.1': 'Liga MX', 'bra.1': 'Brasileirão', 'arg.1': 'Liga Profesional',
+  'uefa.champions': 'Ligue des Champions', 'uefa.europa': 'Ligue Europa', 'fifa.world': 'Coupe du monde',
+  'uefa.euro': 'Euro', 'conmebol.america': 'Copa América', 'eng.fa': 'FA Cup', 'esp.copa_del_rey': 'Copa del Rey',
+};
 function espnCompLabel(slug) {
   const c = ESPN_COMPETITIONS.find(x => x.slug === slug);
-  return c ? c.label : slug;
+  if (c) return c.label;
+  return ESPN_SLUG_LABELS[slug] || slug;
 }
 /* Correspondance compétition TheSportsDB -> slug ESPN (couverture complémentaire) */
 const ESPN_TSDB_SLUGS = {
@@ -1034,6 +1044,58 @@ async function espnSeasonEvents(slug, year, label) {
   out = out.filter(e => (dup.has(e._espnId) ? false : (dup.add(e._espnId), true)));
   dbg('ESPN ' + slug + ' saison ' + year + ' : ' + out.length + ' match(s)');
   return out;
+}
+
+/* ---- Recherche par équipe : index des clubs ESPN + calendrier d'une saison ---- */
+const ESPN_TEAM_LEAGUES = [
+  'fra.1', 'eng.1', 'esp.1', 'ita.1', 'ger.1', 'ned.1', 'por.1', 'tur.1', 'bel.1', 'sco.1',
+  'uefa.champions', 'uefa.europa', 'fifa.world', 'uefa.nations', 'fifa.friendly',
+  'fra.coupe_de_la_ligue', 'uefa.intertoto',
+];
+const ESPN_TEAMS_CACHE_KEY = 'espnTeamsCache_v1';
+let _espnTeams = null;
+function espnTeamsLoad() {
+  if (_espnTeams) return _espnTeams;
+  try { _espnTeams = JSON.parse(localStorage.getItem(ESPN_TEAMS_CACHE_KEY) || '{}') || {}; } catch (e) { _espnTeams = {}; }
+  return _espnTeams;
+}
+function espnTeamsSave() {
+  try { localStorage.setItem(ESPN_TEAMS_CACHE_KEY, JSON.stringify(_espnTeams)); } catch (e) {}
+}
+async function espnLeagueTeams(slug) {
+  const cache = espnTeamsLoad();
+  const hit = cache[slug];
+  if (hit && hit.teams && (Date.now() - (hit.t || 0)) < 30 * 86400000) return hit.teams;
+  const j = await espnGet(slug + '/teams');
+  const teams = [];
+  const arr = ((((j || {}).sports || [])[0] || {}).leagues || [])[0] || {};
+  (arr.teams || []).forEach(x => {
+    const tm = (x && x.team) || x || {};
+    if (tm.id && (tm.displayName || tm.name)) teams.push({ id: String(tm.id), name: tm.displayName || tm.name, league: slug });
+  });
+  cache[slug] = { t: Date.now(), teams: teams };
+  _espnTeams = cache;
+  espnTeamsSave();
+  return teams;
+}
+async function espnFindTeams(q) {
+  if (!q) return [];
+  const lists = await runBatches(ESPN_TEAM_LEAGUES.map(slug => () => espnLeagueTeams(slug).catch(() => [])), 6);
+  const hits = [];
+  lists.forEach(list => (list || []).forEach(tm => {
+    const n = normalizeStr(tm.name);
+    if (!n) return;
+    if (n === q || n.indexOf(q) !== -1 || q.indexOf(n) !== -1 || sameTeamName(tm.name, q)) hits.push(tm);
+  }));
+  const seen = {};
+  return hits.filter(h => (seen[h.league + '|' + h.id] ? false : (seen[h.league + '|' + h.id] = true, true)));
+}
+async function espnTeamScheduleEvents(slug, teamId, season) {
+  const j = await espnGet(slug + '/teams/' + teamId + '/schedule?season=' + encodeURIComponent(String(season)));
+  const label = ESPN_SLUG_LABELS[slug] || espnCompLabel(slug) || ((j && j.season && (j.season.displayName || j.season.name)) || slug);
+  const evs = espnMapEvents(j, slug, label, season);
+  const dup = new Set();
+  return evs.filter(e => (dup.has(e._espnId) ? false : (dup.add(e._espnId), true)));
 }
 
 /* ---- Entraîneurs : Wikidata (sans clé), entraîneur en poste à la date du match ---- */
@@ -1340,6 +1402,30 @@ async function searchRealMatches() {
         events = events.concat(evs);
       } catch (e) { dbg('ESPN ' + slug + ' saison ' + seasonYear + ' KO : ' + (e && e.message || e)); }
     }
+  }
+  // 2b-ter) ESPN : tous les matchs d'une équipe (même sans compétition ni date)
+  if (q && !compId) {
+    try {
+      const teamHits = await espnFindTeams(q);
+      if (teamHits.length) {
+        dbg('ESPN équipes : ' + teamHits.map(t => t.name + ' (' + t.league + ')').join(', '));
+        const years = [];
+        if (seasonSel) years.push(seasonYear);
+        else {
+          const nowY = new Date();
+          const curSeason = (nowY.getMonth() + 1) >= 7 ? nowY.getFullYear() : nowY.getFullYear() - 1;
+          years.push(curSeason, curSeason - 1, curSeason - 2);
+        }
+        const tasks = [];
+        teamHits.slice(0, 3).forEach(t => years.forEach(y => tasks.push(async () => {
+          const evs = await espnTeamScheduleEvents(t.league, t.id, y);
+          dbg('ESPN équipe ' + t.name + ' saison ' + y + ' : ' + evs.length + ' match(s)');
+          return evs;
+        })));
+        const lists = await runBatches(tasks, 4);
+        lists.forEach(l => { if (Array.isArray(l)) events = events.concat(l); });
+      }
+    } catch (e) { dbg('ESPN équipe KO : ' + (e && e.message || e)); }
   }
   // 2c) Base locale embarquée (data/of-*.json, ~8700 matchs, instantané/hors-ligne)
   {
