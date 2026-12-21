@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.2.2';
+const APP_VERSION = '2.3.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -32,16 +32,127 @@ function fmtDate(d) {
   } catch (e) { return d; }
 }
 
-/* ---------- Persistance ---------- */
+/* ---------- Persistance : base de données locale (IndexedDB) + miroir localStorage ---------- */
+const DB_NAME = 'carnetDeStade';
+const DB_VERSION = 1;
+const DB_AT_KEY = STORAGE_KEY + '_at';
+let _db = null;
+let _dbReady = false;
+let _lastSaveAt = 0;
+let _saveTimer = null;
+
+function dbOpen() {
+  if (_db) return Promise.resolve(_db);
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB non disponible')); return; }
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('matches')) db.createObjectStore('matches', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'k' });
+    };
+    req.onsuccess = () => { _db = req.result; resolve(_db); };
+    req.onerror = () => reject(req.error || new Error('ouverture de la base impossible'));
+  });
+}
+async function dbAll() {
+  const db = await dbOpen();
+  return new Promise((resolve, reject) => {
+    const out = [];
+    const tx = db.transaction('matches', 'readonly');
+    const cur = tx.objectStore('matches').openCursor();
+    cur.onsuccess = () => { const c = cur.result; if (c) { out.push(c.value); c.continue(); } };
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function dbReplaceAll(list) {
+  const db = await dbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['matches', 'meta'], 'readwrite');
+    const st = tx.objectStore('matches');
+    st.clear();
+    (list || []).forEach(m => { if (m && m.id) st.put(m); });
+    tx.objectStore('meta').put({ k: 'updatedAt', v: Date.now() });
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function dbMetaGet(k) {
+  try {
+    const db = await dbOpen();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('meta', 'readonly');
+      const rq = tx.objectStore('meta').get(k);
+      rq.onsuccess = () => resolve(rq.result ? rq.result.v : null);
+      rq.onerror = () => reject(rq.error);
+    });
+  } catch (e) { return null; }
+}
 function loadMatches() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     matches = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(matches)) matches = [];
   } catch (e) { matches = []; }
+  _lastSaveAt = parseInt(localStorage.getItem(DB_AT_KEY) || '0', 10) || 0;
 }
 function saveMatches() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(matches));
+  _lastSaveAt = Date.now();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(matches)); } catch (e) { dbg('localStorage plein : ' + (e && e.message || e)); }
+  try { localStorage.setItem(DB_AT_KEY, String(_lastSaveAt)); } catch (e) {}
+  renderStoragePanel();
+  clearTimeout(_saveTimer);
+  _saveTimer = setTimeout(() => {
+    dbReplaceAll(matches).then(() => { _dbReady = true; renderStoragePanel(); })
+      .catch(e => dbg('base locale (écriture) KO : ' + (e && e.message || e)));
+  }, 300);
+}
+/* Au démarrage : la base IndexedDB fait foi si elle est plus récente que le miroir localStorage */
+async function initDb() {
+  try {
+    await dbOpen();
+    const list = await dbAll();
+    const dbAt = parseInt((await dbMetaGet('updatedAt')) || '0', 10) || 0;
+    const mirrorAt = parseInt(localStorage.getItem(DB_AT_KEY) || '0', 10) || 0;
+    if (!list.length && matches.length) {
+      await dbReplaceAll(matches);
+      dbg('base locale : migration de ' + matches.length + ' match(s) vers IndexedDB');
+    } else if (list.length && (dbAt > mirrorAt + 1000 || (!matches.length && list.length))) {
+      matches = list;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(matches)); localStorage.setItem(DB_AT_KEY, String(dbAt)); } catch (e) {}
+      _lastSaveAt = dbAt;
+      renderDashboard(); renderMatchesList(); renderSheetView(); renderStats();
+      dbg('base locale : ' + matches.length + ' match(s) rechargés depuis IndexedDB');
+    } else if (list.length && matches.length && Math.abs(list.length - matches.length) > 0 && dbAt <= mirrorAt) {
+      await dbReplaceAll(matches);
+    }
+    _dbReady = true;
+  } catch (e) {
+    _dbReady = false;
+    dbg('IndexedDB indisponible (repli localStorage) : ' + (e && e.message || e));
+  }
+  renderStoragePanel();
+}
+async function askPersistStorage() {
+  try {
+    if (navigator.storage && navigator.storage.persist && navigator.storage.persisted) {
+      const already = await navigator.storage.persisted();
+      if (!already) await navigator.storage.persist();
+    }
+  } catch (e) {}
+  renderStoragePanel();
+}
+async function renderStoragePanel() {
+  const el = document.getElementById('dbPanelText');
+  if (!el) return;
+  let ko = Math.max(1, Math.round(new Blob([JSON.stringify(matches || [])]).size / 1024));
+  let prot = '';
+  try {
+    if (navigator.storage && navigator.storage.persisted) prot = (await navigator.storage.persisted()) ? ' · protégé' : '';
+  } catch (e) {}
+  const when = _lastSaveAt ? new Date(_lastSaveAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  el.textContent = '📱 Base locale (ce téléphone) : ' + (matches || []).length + ' match(s) · ' + ko + ' Ko · ' + (_dbReady ? 'IndexedDB' : 'stockage navigateur') + ' · sauvegarde ' + when + prot;
 }
 
 /* ---------- Thème ---------- */
@@ -1911,6 +2022,237 @@ function deleteMatch() {
 /* ============================================================
    IMPORT / EXPORT / IMPRESSION
    ============================================================ */
+/* ---------- Export Excel : générateur XLSX autonome (aucune librairie, fonctionne hors-ligne) ---------- */
+let _crcTable = null;
+function crc32(bytes) {
+  if (!_crcTable) {
+    _crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      _crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = _crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function zipStore(files) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  files.forEach(f => {
+    const nameB = enc.encode(f.name);
+    const dataB = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+    const crc = crc32(dataB);
+    const lh = new Uint8Array(30 + nameB.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0x21, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, dataB.length, true);
+    lv.setUint32(22, dataB.length, true);
+    lv.setUint16(26, nameB.length, true);
+    lv.setUint16(28, 0, true);
+    lh.set(nameB, 30);
+    parts.push(lh, dataB);
+    const ch = new Uint8Array(46 + nameB.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0x21, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, dataB.length, true);
+    cv.setUint32(24, dataB.length, true);
+    cv.setUint16(28, nameB.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameB, 46);
+    central.push(ch);
+    offset += lh.length + dataB.length;
+  });
+  const cdSize = central.reduce((n, c) => n + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob(parts.concat(central, [eocd]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function xmlEsc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+}
+function xlCol(n) {
+  let s = '';
+  n = n + 1;
+  while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+function xlSheetXml(rows, widths) {
+  let x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>';
+  if (widths && widths.length) {
+    x += '<cols>' + widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>';
+  }
+  x += '<sheetData>';
+  rows.forEach((row, ri) => {
+    x += '<row r="' + (ri + 1) + '">';
+    (row || []).forEach((v, ci) => {
+      if (v === null || v === undefined || v === '') return;
+      const ref = xlCol(ci) + (ri + 1);
+      const style = ri === 0 ? ' s="1"' : '';
+      if (typeof v === 'number' && isFinite(v)) x += '<c r="' + ref + '"' + style + '><v>' + v + '</v></c>';
+      else x += '<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + xmlEsc(v) + '</t></is></c>';
+    });
+    x += '</row>';
+  });
+  x += '</sheetData></worksheet>';
+  return x;
+}
+function buildXlsx(sheets) {
+  const W = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const RID = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const files = [];
+  let ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    + '<Default Extension="xml" ContentType="application/xml"/>'
+    + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+    + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>';
+  sheets.forEach((s, i) => {
+    ct += '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+  });
+  ct += '</Types>';
+  files.push({ name: '[Content_Types].xml', data: ct });
+  files.push({ name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Id="rId1" Type="' + RID + '/officeDocument" Target="xl/workbook.xml"/>'
+    + '</Relationships>' });
+  let wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="' + W + '" xmlns:r="' + RID + '"><sheets>';
+  sheets.forEach((s, i) => { wb += '<sheet name="' + xmlEsc(s.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; });
+  wb += '</sheets></workbook>';
+  files.push({ name: 'xl/workbook.xml', data: wb });
+  let rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+  sheets.forEach((s, i) => { rels += '<Relationship Id="rId' + (i + 1) + '" Type="' + RID + '/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; });
+  rels += '<Relationship Id="rId' + (sheets.length + 1) + '" Type="' + RID + '/styles" Target="styles.xml"/>';
+  rels += '</Relationships>';
+  files.push({ name: 'xl/_rels/workbook.xml.rels', data: rels });
+  files.push({ name: 'xl/styles.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<styleSheet xmlns="' + W + '">'
+    + '<fonts count="2"><font><sz val="11"/><color theme="1"/><name val="Calibri"/></font><font><b/><sz val="11"/><color theme="1"/><name val="Calibri"/></font></fonts>'
+    + '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+    + '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    + '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+    + '</styleSheet>' });
+  sheets.forEach((s, i) => { files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', data: xlSheetXml(s.rows, s.widths) }); });
+  return zipStore(files);
+}
+function xlNum(v) {
+  if (v === null || v === undefined || v === '') return '';
+  const s = String(v).replace(',', '.').trim();
+  const n = Number(s);
+  return isFinite(n) && s !== '' ? n : String(v);
+}
+function xlList(v) {
+  return String(v || '').replace(/\s*\n\s*/g, ', ').replace(/\s*,\s*,+/g, ', ').trim();
+}
+async function exportExcel() {
+  if (!matches || !matches.length) { alert('Aucun match enregistré pour le moment.'); return; }
+  const list = matches.slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const head = ['Date', 'Heure', 'Compétition', 'Tour / Journée', 'Arbitre',
+    'Équipe domicile', 'Score domicile', 'Mi-temps domicile', 'Entraîneur domicile', 'Formation domicile',
+    'Équipe extérieure', 'Score extérieure', 'Mi-temps extérieure', 'Entraîneur extérieur', 'Formation extérieure',
+    'Stade', 'Ville', 'Affluence', 'Tribune', 'Place', 'Prix billet (€)',
+    'Note du match', 'Ressenti / souvenirs',
+    'Possession dom. (%)', 'Possession ext. (%)', 'Tirs dom.', 'Tirs ext.', 'Tirs cadrés dom.', 'Tirs cadrés ext.',
+    'Corners dom.', 'Corners ext.', 'Fautes dom.', 'Fautes ext.', 'Hors-jeu dom.', 'Hors-jeu ext.',
+    'Composition domicile', 'Remplaçants domicile', 'Composition extérieure', 'Remplaçants extérieurs', 'ID'];
+  const rows = [head];
+  list.forEach(m => {
+    rows.push([
+      m.date || '', (m.time || '').slice(0, 5), m.competition || '', m.round || '', m.referee || '',
+      m.homeName || '', xlNum(m.homeScore), xlNum(m.homeHt), m.homeCoach || '', m.homeFormation || '',
+      m.awayName || '', xlNum(m.awayScore), xlNum(m.awayHt), m.awayCoach || '', m.awayFormation || '',
+      m.stadium || '', m.city || '', xlNum(m.attendance), m.stand || '', m.seat || '', xlNum(m.ticketPrice),
+      xlNum(m.rating), xlList(m.notes),
+      xlNum(m.statPossHome), xlNum(m.statPossAway), xlNum(m.statShotsHome), xlNum(m.statShotsAway),
+      xlNum(m.statSotHome), xlNum(m.statSotAway), xlNum(m.statCornersHome), xlNum(m.statCornersAway),
+      xlNum(m.statFoulsHome), xlNum(m.statFoulsAway), xlNum(m.statOffsidesHome), xlNum(m.statOffsidesAway),
+      xlList(m.homeLineup), xlList(m.homeSubs), xlList(m.awayLineup), xlList(m.awaySubs), m.id || '',
+    ]);
+  });
+  const widths = [11, 7, 20, 14, 18, 20, 8, 8, 18, 12, 20, 8, 8, 18, 12, 22, 14, 9, 10, 8, 10, 8, 34,
+    9, 9, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 40, 30, 40, 30, 14];
+
+  const evHead = ['Date', 'Compétition', 'Match', 'Minute', 'Type', 'Équipe', 'Joueur', 'Détail'];
+  const evRows = [evHead];
+  list.forEach(m => {
+    (m.events || []).forEach(e => {
+      evRows.push([m.date || '', m.competition || '', (m.homeName || '') + ' - ' + (m.awayName || ''),
+        String(e.minute || ''), String(e.type || ''), e.team === 'away' ? (m.awayName || 'extérieur') : (m.homeName || 'domicile'),
+        e.player || '', e.detail || '']);
+    });
+  });
+
+  const joues = list.filter(m => m.homeScore !== '' && m.homeScore !== undefined);
+  const buts = list.reduce((n, m) => n + (parseInt(m.homeScore, 10) || 0) + (parseInt(m.awayScore, 10) || 0), 0);
+  const notes = list.map(m => parseFloat(String(m.rating || '').replace(',', '.'))).filter(n => isFinite(n) && n > 0);
+  const prix = list.map(m => parseFloat(String(m.ticketPrice || '').replace(',', '.'))).filter(n => isFinite(n));
+  const stades = new Set(list.map(m => normalizeStr(m.stadium || '')).filter(Boolean));
+  const villes = new Set(list.map(m => normalizeStr(m.city || '')).filter(Boolean));
+  const comps = new Set(list.map(m => normalizeStr(m.competition || '')).filter(Boolean));
+  const bilanRows = [
+    ['Indicateur', 'Valeur'],
+    ['Matchs enregistrés', list.length],
+    ['Matchs avec score', joues.length],
+    ['Buts vus au total', buts],
+    ['Moyenne de buts par match', list.length ? Math.round((buts / list.length) * 100) / 100 : 0],
+    ['Stades différents', stades.size],
+    ['Villes différentes', villes.size],
+    ['Compétitions différentes', comps.size],
+    ['Note moyenne du match (sur 10)', notes.length ? Math.round((notes.reduce((a, b) => a + b, 0) / notes.length) * 10) / 10 : ''],
+    ['Total dépensé en billets (€)', Math.round(prix.reduce((a, b) => a + b, 0) * 100) / 100],
+    ['Événements saisis (buts, cartons…)', evRows.length - 1],
+    ['Premier match', list.length ? (list[0].date || '') : ''],
+    ['Dernier match', list.length ? (list[list.length - 1].date || '') : ''],
+    ['Export généré le', new Date().toLocaleString('fr-FR')],
+    ['Application', 'Mon Carnet de Stade v' + (typeof APP_VERSION !== 'undefined' ? APP_VERSION : '')],
+  ];
+
+  const blob = buildXlsx([
+    { name: 'Matchs', rows, widths },
+    { name: 'Evenements', rows: evRows, widths: [11, 18, 34, 8, 10, 18, 20, 26] },
+    { name: 'Bilan', rows: bilanRows, widths: [32, 22] },
+  ]);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'carnet-de-stade-' + stamp + '.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  dbg('export Excel : ' + list.length + ' match(s), ' + (evRows.length - 1) + ' événement(s)');
+}
+
 function exportJson() {
   const blob = new Blob([JSON.stringify(matches, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1929,6 +2271,7 @@ function importJson(file) {
         matches = data;
         saveMatches();
         renderDashboard(); renderMatchesList(); renderSheetView(); renderStats();
+        renderStoragePanel();
       } else { alert('Format JSON invalide.'); }
     } catch (e) { alert('Erreur de lecture du fichier JSON.'); }
   };
@@ -1952,6 +2295,10 @@ function printSingle() {
    ============================================================ */
 document.addEventListener('DOMContentLoaded', () => {
   loadMatches();
+  initDb();
+  askPersistStorage();
+  const xlsBtn = document.getElementById('exportExcelBtn');
+  if (xlsBtn) xlsBtn.addEventListener('click', exportExcel);
   initTheme();
 
   document.getElementById('themeToggleBtn').addEventListener('click', toggleTheme);

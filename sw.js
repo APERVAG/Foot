@@ -1,4 +1,4 @@
-const CACHE = 'carnet-de-stade-v10';
+const CACHE = 'carnet-de-stade-v11';
 const ASSETS = [
   './',
   './index.html',
