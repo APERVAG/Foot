@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mon Carnet de Stade — Style FotMob</title>
-  <link rel="manifest" href="manifest.webmanifest?v=2.3.1">
+  <link rel="manifest" href="manifest.webmanifest?v=2.4.0">
   <meta name="theme-color" content="#60df70">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2.3.1">
+  <link rel="stylesheet" href="styles.css?v=2.4.0">
 </head>
 <body class="antialiased">
 
@@ -515,9 +515,24 @@
     </div>
   </div>
 
+  <!-- MODALE : VALIDATION DES DIVERGENCES ENTRE SOURCES -->
+  <div id="conflictModal" class="no-print fixed inset-0 z-[70] hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3">
+    <div class="w-full max-w-lg max-h-[85vh] rounded-2xl bg-[var(--bg-panel)] border border-[var(--border-card)] shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-[var(--border-card)]">
+        <h3 class="text-sm font-black">⚠️ Sources en désaccord</h3>
+        <p class="text-[11px] text-muted mt-0.5">Les sources ne donnent pas la même valeur. Choisis celle qui correspond à ce que tu as vu, puis valide. Rien n'est enregistré avant.</p>
+      </div>
+      <div id="conflictBody" class="px-4 py-3 space-y-2.5 overflow-y-auto"></div>
+      <div class="px-4 py-3 border-t border-[var(--border-card)] flex items-center gap-2">
+        <button id="conflictApplyBtn" type="button" class="flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-[#60df70] hover:bg-[#4ec95d] text-black transition">✅ Valider mes choix</button>
+        <button id="conflictKeepBtn" type="button" class="px-3 py-2 rounded-xl text-xs font-bold border border-[var(--border-card)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition">Tout garder</button>
+      </div>
+    </div>
+  </div>
+
   <div id="debugPanel" style="display:none;position:fixed;bottom:0;left:0;right:0;max-height:40vh;overflow:auto;background:#000;color:#0f0;font:11px monospace;padding:6px;z-index:9999;white-space:pre-wrap"></div>
-  <script src="reference-data.js?v=2.3.1"></script>
-  <script src="app.js?v=2.3.1"></script>
+  <script src="reference-data.js?v=2.4.0"></script>
+  <script src="app.js?v=2.4.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

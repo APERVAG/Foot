@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.4.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -1371,6 +1371,7 @@ async function searchRealMatches() {
       });
     });
   }
+  _searchPool = events.slice();
   // 3) Filtres : compétition choisie + texte sur équipes/ligue
   const srcCount = { tsdb: 0, of: 0, fd: 0, ss: 0, espn: 0 };
   events.forEach(ev => {
@@ -1466,9 +1467,141 @@ function paintSearchResults(box) {
   if (more) more.addEventListener('click', () => { box._shown = (box._shown || SEARCH_PAGE) + 60; paintSearchResults(box); });
 }
 
+/* ---------- Divergences entre sources : on demande validation à l'utilisateur ---------- */
+const CONFLICT_FIELDS = [
+  ['date', 'Date'], ['time', 'Heure'], ['competition', 'Compétition'], ['round', 'Tour / Journée'],
+  ['referee', 'Arbitre'], ['homeName', 'Équipe domicile'], ['awayName', 'Équipe extérieure'],
+  ['homeScore', 'Score domicile'], ['homeHt', 'Mi-temps domicile'],
+  ['awayScore', 'Score extérieur'], ['awayHt', 'Mi-temps extérieur'],
+  ['stadium', 'Stade'], ['city', 'Ville'], ['attendance', 'Affluence'],
+  ['homeCoach', 'Entraîneur domicile'], ['awayCoach', 'Entraîneur extérieur'],
+];
+let _srcProposals = [];
+let _searchPool = [];
+function sourceLabel(src) {
+  return src === 'of' ? 'openfootball' : src === 'ss' ? 'SofaScore' : src === 'espn' ? 'ESPN'
+    : src === 'fd' ? 'football-data.org' : 'TheSportsDB';
+}
+function snapForm(f) {
+  const o = {};
+  CONFLICT_FIELDS.forEach(pair => { const el = f.elements[pair[0]]; o[pair[0]] = el ? String(el.value || '').trim() : ''; });
+  return o;
+}
+function normForField(k, v) {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  if (k === 'attendance' || k === 'homeScore' || k === 'awayScore' || k === 'homeHt' || k === 'awayHt') return s.replace(/[^0-9]/g, '');
+  if (k === 'time') return s.replace(/[^0-9]/g, '').slice(0, 4);
+  if (k === 'homeName' || k === 'awayName') {
+    const team = s ? findTeam(s) : null;
+    return normalizeStr((team && team.name) || s);
+  }
+  return normalizeStr(s);
+}
+function recordSnapshot(label, f, before) {
+  if (!label || !before) return;
+  const after = snapForm(f);
+  const changed = {};
+  CONFLICT_FIELDS.forEach(pair => {
+    const k = pair[0];
+    if (after[k] && normForField(k, after[k]) !== normForField(k, before[k] || '')) changed[k] = after[k];
+  });
+  if (Object.keys(changed).length) _srcProposals.push({ label: label, values: changed });
+}
+async function recordSource(label, f, fn) {
+  const before = snapForm(f);
+  const out = await fn();
+  recordSnapshot(label, f, before);
+  return out;
+}
+function buildSourceConflicts(f) {
+  const byField = {};
+  _srcProposals.forEach(p => {
+    if (!p || !p.values) return;
+    CONFLICT_FIELDS.forEach(pair => {
+      const k = pair[0];
+      const v = p.values[k];
+      if (v === undefined || v === null || String(v).trim() === '') return;
+      if (!byField[k]) byField[k] = [];
+      byField[k].push({ value: String(v).trim(), norm: normForField(k, v), source: p.label });
+    });
+  });
+  const out = [];
+  CONFLICT_FIELDS.forEach(pair => {
+    const k = pair[0], label = pair[1];
+    const list = byField[k];
+    if (!list || !list.length) return;
+    const groups = {};
+    const order = [];
+    list.forEach(it => {
+      if (!groups[it.norm]) { groups[it.norm] = { norm: it.norm, value: it.value, sources: [] }; order.push(it.norm); }
+      if (groups[it.norm].sources.indexOf(it.source) === -1) groups[it.norm].sources.push(it.source);
+    });
+    if (order.length < 2) return;
+    const cur = f.elements[k] ? String(f.elements[k].value || '').trim() : '';
+    const curNorm = normForField(k, cur);
+    const opts = order.map(n => groups[n]);
+    opts.sort((a, b) => (a.norm === curNorm ? -1 : (b.norm === curNorm ? 1 : 0)));
+    out.push({
+      field: k, label: label,
+      options: opts.map(o => ({ value: o.value, sources: o.sources, selected: o.norm === curNorm })),
+    });
+  });
+  return out;
+}
+function askSourceValidation(conflicts) {
+  return new Promise(resolve => {
+    const modal = document.getElementById('conflictModal');
+    const body = document.getElementById('conflictBody');
+    const applyBtn = document.getElementById('conflictApplyBtn');
+    const keepBtn = document.getElementById('conflictKeepBtn');
+    if (!modal || !body || !applyBtn || !keepBtn) { resolve(null); return; }
+    body.innerHTML = conflicts.map((c, i) =>
+      '<div class="p-2.5 rounded-xl border border-[var(--border-card)]">'
+      + '<div class="text-[11px] font-bold mb-1">' + esc(c.label) + '</div>'
+      + c.options.map((o, oi) =>
+        '<label class="flex items-start gap-2 py-1 cursor-pointer text-[11px] leading-tight">'
+        + '<input type="radio" name="cf' + i + '" value="' + oi + '"' + (o.selected ? ' checked' : '') + ' class="mt-0.5 shrink-0">'
+        + '<span><span class="font-bold">' + esc(o.value || '(vide)') + '</span>'
+        + '<span class="text-muted"> · ' + esc(o.sources.join(' / ')) + '</span></span></label>'
+      ).join('')
+      + '</div>'
+    ).join('');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    const close = () => {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      applyBtn.onclick = null;
+      keepBtn.onclick = null;
+    };
+    applyBtn.onclick = () => {
+      const out = {};
+      conflicts.forEach((c, i) => {
+        const sel = body.querySelector('input[name="cf' + i + '"]:checked');
+        if (sel) out[c.field] = c.options[parseInt(sel.value, 10)].value;
+      });
+      close();
+      resolve(out);
+    };
+    keepBtn.onclick = () => { close(); resolve(null); };
+  });
+}
+async function checkSourceConflicts(f, ev) {
+  const conflicts = buildSourceConflicts(f);
+  if (!conflicts.length) { dbg('sources cohérentes : aucune divergence'); return; }
+  dbg('divergences entre sources : ' + conflicts.map(c => c.field).join(', '));
+  const box = document.getElementById('matchSearchResults');
+  if (box) box.innerHTML = '<p class="text-[11px] text-accent font-bold">⚠️ Les sources ne sont pas d\'accord sur ' + conflicts.length + ' champ(s) : valide dans la fenêtre qui vient de s\'ouvrir.</p>';
+  const choices = await askSourceValidation(conflicts);
+  if (!choices) { dbg('divergences : valeurs en place conservées'); return; }
+  Object.keys(choices).forEach(k => { if (f.elements[k]) f.elements[k].value = choices[k]; });
+  dbg('valeurs validées : ' + JSON.stringify(choices));
+}
+
 async function fillFromEvent(ev) {
   dbg('clic match: ' + (ev.strHomeTeam || '?') + ' vs ' + (ev.strAwayTeam || '?') + ' source=' + (ev._source || 'tsdb') + ' id=' + ev.idEvent);
   lastEvent = ev;
+  _srcProposals = [];
   try {
   const box = document.getElementById('matchSearchResults');
   const f = document.getElementById('matchForm');
@@ -1486,16 +1619,41 @@ async function fillFromEvent(ev) {
     g(f.elements['homeHt'], ev.htHome);
     g(f.elements['awayHt'], ev.htAway);
   }
+  _srcProposals.push({ label: sourceLabel(ev._source) + ' (résultat de recherche)', values: snapForm(f) });
+  try {
+    const pk0 = matchPairKey(ev);
+    (_searchPool || []).forEach(o => {
+      if (!o || !o.idEvent || o.idEvent === ev.idEvent) return;
+      if (pk0 && matchPairKey(o) !== pk0) return;
+      if (o.dateEvent && ev.dateEvent) {
+        const diff = Math.abs(new Date(o.dateEvent + 'T00:00:00') - new Date(ev.dateEvent + 'T00:00:00')) / 86400000;
+        if (diff > 1.5) return;
+      }
+      _srcProposals.push({
+        label: sourceLabel(o._source) + (o._source === ev._source ? ' (autre fiche)' : ''),
+        values: {
+          date: o.dateEvent || '', time: (o.strTime || '').slice(0, 5),
+          competition: o.strLeague || (o._league && o._league.label) || '',
+          round: o.intRound ? 'Journée ' + o.intRound : '',
+          homeScore: o.intHomeScore !== null && o.intHomeScore !== undefined ? String(o.intHomeScore) : '',
+          awayScore: o.intAwayScore !== null && o.intAwayScore !== undefined ? String(o.intAwayScore) : '',
+          homeHt: o.htHome !== null && o.htHome !== undefined ? String(o.htHome) : '',
+          awayHt: o.htAway !== null && o.htAway !== undefined ? String(o.htAway) : '',
+          stadium: o.strVenue || '', city: o.strCity || '',
+        },
+      });
+    });
+  } catch (e) { dbg('fiches alternatives: ' + (e && e.message || e)); }
   const bilan = { details: false, compos: false, stats: false, timeline: false, classement: false };
   box.innerHTML = '<p class="text-[11px] text-muted">⏳ Chargement des détails multi-sources (stade, arbitre, compos, stats, fil du match, classement)…</p>';
   await new Promise(r => setTimeout(r, 800));
   if (ev._source === 'ss') {
-    try { await ssEnrich(ev, f, bilan); } catch (e) { dbg('ssEnrich: ' + e.message); }
+    try { await recordSource('SofaScore (fiche détaillée)', f, () => ssEnrich(ev, f, bilan)); } catch (e) { dbg('ssEnrich: ' + e.message); }
   }
   if (ev._source === 'espn' && ev._espnId) {
     try {
       dbg('match ESPN id=' + ev._espnId + ' (' + ev._espnSlug + ') -> détails riches');
-      await espnEnrich({ id: ev._espnId, slug: ev._espnSlug, homeId: ev._espnHomeId, awayId: ev._espnAwayId, venue: ev.strVenue || '' }, f, bilan, ev);
+      await recordSource('ESPN (fiche détaillée)', f, () => espnEnrich({ id: ev._espnId, slug: ev._espnSlug, homeId: ev._espnHomeId, awayId: ev._espnAwayId, venue: ev.strVenue || '' }, f, bilan, ev));
     } catch (e) { dbg('ESPN: ' + (e && e.message || e)); }
   }
   if (ev._source === 'of') {
@@ -1505,7 +1663,7 @@ async function fillFromEvent(ev) {
       const found = await espnFindEvent(ev.strHomeTeam, ev.strAwayTeam, ev.dateEvent, (ev._league && ev._league.label) || ev.strLeague || '');
       if (found) {
         dbg('match OF trouvé dans ESPN id=' + found.id + ' (' + found.slug + ') -> détails riches');
-        await espnEnrich(found, f, bilan, ev);
+        await recordSource('ESPN (fiche détaillée)', f, () => espnEnrich(found, f, bilan, ev));
         rich = !!(bilan.compos || bilan.stats || bilan.timeline || bilan.details);
       } else { dbg("match OF absent d'ESPN — repli SofaScore"); }
     } catch (e) { dbg('ESPN: ' + (e && e.message || e)); }
@@ -1515,12 +1673,13 @@ async function fillFromEvent(ev) {
         const ssEv = await ssFindEvent(ev.strHomeTeam, ev.strAwayTeam, ev.dateEvent, (ev._league && ev._league.label) || '');
         if (ssEv) {
           dbg('match OF trouvé aussi dans SofaScore id=' + ssEv._ssId + ' -> détails riches');
-          await ssEnrich(ssEv, f, bilan);
+          await recordSource('SofaScore (fiche détaillée)', f, () => ssEnrich(ssEv, f, bilan));
         } else { dbg('match OF non trouvé dans SofaScore non plus'); }
       } catch (e) { dbg('ssFindEvent: ' + (e && e.message || e)); }
     }
   }
   try {
+    const snapD = snapForm(f);
     if (ev._source === 'fd' && ev._fdId) {
       const d = await fdMatchDetails(ev._fdId);
       if (d) {
@@ -1602,8 +1761,10 @@ async function fillFromEvent(ev) {
       }
     }
     }
+  recordSnapshot(ev._source === 'fd' ? 'football-data.org (fiche détaillée)' : 'TheSportsDB (fiche détachée)', f, snapD);
   } catch (e) { /* détails partiels : on garde ce qu'on a */ }
   // Matchs historiques (openfootball) : tenter football-data (si clé) par équipes + saison
+  const snapOF = snapForm(f);
   if (ev._source === 'of' && fdKey()) {
     const year = parseInt((ev.dateEvent || '').slice(0, 4), 10);
     for (const code of ['CL', 'WC', 'EC', 'FL1', 'PL', 'PD', 'SA', 'BL1']) {
@@ -1627,7 +1788,9 @@ async function fillFromEvent(ev) {
       }
     }
   }
+  recordSnapshot('football-data.org (repli)', f, snapOF);
   // Couleurs, entraîneurs, stade de repli via la base de référence locale
+  const snapRef = snapForm(f);
   const m = { homeName: f.elements['homeName'].value, awayName: f.elements['awayName'].value };
   const ref = autoCompleteMatch(m);
   if (ref.home) {
@@ -1640,8 +1803,11 @@ async function fillFromEvent(ev) {
     f.elements['awayColor'].value = ref.away.color;
     g(f.elements['awayCoach'], ref.away.coach);
   }
+  recordSnapshot('Base locale (référence)', f, snapRef);
   // Entraîneur en poste à la date du match (Wikidata) : complète les équipes absentes de la base locale
-  try { await fillCoachFields(f, ev); } catch (e) { dbg('entraîneurs: ' + (e && e.message || e)); }
+  try { await recordSource('Wikidata (entraîneur à la date)', f, () => fillCoachFields(f, ev)); } catch (e) { dbg('entraîneurs: ' + (e && e.message || e)); }
+  // Divergences entre sources : l'utilisateur tranche avant enregistrement
+  try { await checkSourceConflicts(f, ev); } catch (e) { dbg('validation des sources: ' + (e && e.message || e)); }
   const hs = ev.intHomeScore !== null && ev.intHomeScore !== undefined ? ev.intHomeScore : '';
   const as = ev.intAwayScore !== null && ev.intAwayScore !== undefined ? ev.intAwayScore : '';
   if (!f.elements['notes'].value.trim()) {
@@ -1655,9 +1821,9 @@ async function fillFromEvent(ev) {
       + (scorers.length ? '\nButs : ' + scorers.join(', ') : '');
   }
   const ok = Object.entries(bilan).filter(([, v]) => v).map(([k]) => ({ details: 'détails', compos: 'compos', stats: 'stats', timeline: 'fil du match', classement: 'classement' }[k]));
-  box.innerHTML = '<p class="text-[10px] text-muted mb-1">Sources récupérées : ' + (ok.length ? '✅ ' + ok.join(', ') : '⚠️ aucune (sources indisponibles — réessaie dans 30 s)') + '</p>'
+  box.innerHTML = '<p class="text-[10px] text-muted mb-1">Sources récupérées : ' + (ok.length ? '✅ ' + ok.join(', ') : '⚠️ aucune (sources indisponibles — réessaie dans 30 s)') + '</p>';
   const tabsMsg = (bilan.compos ? '3(compos) ' : '') + (bilan.timeline ? '4(fil) ' : '') + (bilan.stats ? '5(stats) ' : '');
-    + '<p class="text-[11px] text-accent font-bold">✅ Onglet 1 rempli. Détails: ' + (tabsMsg || 'non dispo pour ce match (source 📜)') + ' — Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
+  box.innerHTML += '<p class="text-[11px] text-accent font-bold">✅ Onglet 1 rempli. Détails: ' + (tabsMsg || 'non dispo pour ce match (source 📜)') + ' — Match chargé + enrichi (compos, stats, fil du match, classement) — valide/corrige puis enregistre. « ' + esc(ev.strHomeTeam || '') + ' ' + hs + '-' + as + ' ' + esc(ev.strAwayTeam || '') + ' » chargé dans le formulaire — vérifie, ajoute tes stats/notes, puis enregistre.</p>'
     + '<p class="text-[10px] text-muted mt-1">Sources : TheSportsDB • <a class="text-accent underline" target="_blank" rel="noopener" href="' + (ref.home ? ref.home.site : 'https://www.lequipe.fr') + '">site du club ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.lequipe.fr/Football/">L\'Équipe ↗</a> • <a class="text-accent underline" target="_blank" rel="noopener" href="https://www.fff.fr">FFF ↗</a></p>' + '<p class="mt-1"><button type="button" id="retryDetailsBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold border border-[var(--border-card)] hover:border-[var(--accent)] transition">🔄 Retirer les détails (si throttlé)</button></p>';
   const rb = box.querySelector('#retryDetailsBtn');
   if (rb) rb.addEventListener('click', () => { if (lastEvent) fillFromEvent(lastEvent); });
