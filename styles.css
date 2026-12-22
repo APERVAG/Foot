@@ -206,3 +206,61 @@ body {
 /* Barres horizontales stats */
 .hbar { height: 8px; border-radius: 999px; background: var(--bar-bg); overflow: hidden; }
 .hbar > div { height: 100%; background: var(--accent); border-radius: 999px; }
+
+/* Tableau croisé dynamique */
+.stats-pivot-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+}
+.stats-pivot-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.stats-pivot-table th,
+.stats-pivot-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-card);
+  text-align: right;
+  white-space: nowrap;
+}
+.stats-pivot-table th:first-child,
+.stats-pivot-table td:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-card);
+}
+.stats-pivot-table thead th {
+  background: var(--bg-app);
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.stats-pivot-table thead th:first-child { z-index: 2; }
+.stats-pivot-table tbody th { font-weight: 700; }
+.stats-pivot-table tfoot th,
+.stats-pivot-table tfoot td { border-bottom: 0; }
+.stats-pivot-table .stats-pivot-total { background: var(--accent-soft); font-weight: 800; }
+.stats-pivot-cell,
+.stats-pivot-total-button,
+.stats-pivot-row-button,
+.stats-pivot-head-button {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.stats-pivot-cell { color: var(--accent); font-weight: 800; }
+.stats-pivot-cell:hover,
+.stats-pivot-total-button:hover,
+.stats-pivot-row-button:hover,
+.stats-pivot-head-button:hover { text-decoration: underline; }
+.stats-pivot-empty { color: var(--text-muted); }
+.stats-pivot-corner span:first-child { display: block; }

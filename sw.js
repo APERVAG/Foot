@@ -1,9 +1,10 @@
-const CACHE = 'carnet-de-stade-v17';
+const CACHE = 'carnet-de-stade-v18';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './stats.js',
   './reference-data.js',
   './manifest.webmanifest',
   './icon-192.png',

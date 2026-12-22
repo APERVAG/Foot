@@ -2,7 +2,7 @@
    Mon Carnet de Stade — Logique applicative
    ============================================================ */
 
-const APP_VERSION = '2.5.2';
+const APP_VERSION = '2.6.0';
 const STORAGE_KEY = 'carnetDeStade_matches_v1';
 const THEME_KEY = 'carnetDeStade_theme';
 
@@ -264,73 +264,7 @@ function renderDashboard() {
   ` : '<p class="text-xs text-muted">Ajoute une note à tes matchs pour voir le meilleur.</p>';
 }
 
-/* ============================================================
-   MES STATISTIQUES
-   ============================================================ */
-function renderStats() {
-  const total = matches.length;
-  const totalGoals = matches.reduce((s, m) => s + num(m.homeScore) + num(m.awayScore), 0);
-  const rated = matches.filter(m => m.rating);
-  const avgRating = rated.length ? (rated.reduce((s, m) => s + num(m.rating), 0) / rated.length).toFixed(1) : '—';
-  const stadiums = new Set(matches.map(m => m.stadium).filter(Boolean)).size;
-  const seasons = new Set(matches.map(m => (m.date || '').slice(0, 4)).filter(Boolean)).size;
-
-  document.getElementById('statsKpiGrid').innerHTML = [
-    { label: 'Matchs vécus', val: total, icon: '⚽' },
-    { label: 'Buts vus', val: totalGoals, icon: '🥅' },
-    { label: 'Buts / match (moy.)', val: total ? (totalGoals / total).toFixed(1) : '0', icon: '📊' },
-    { label: 'Note moyenne', val: avgRating, icon: '⭐' },
-  ].map(k => `
-    <div class="ui-card p-4 sm:p-5 flex items-center gap-3">
-      <div class="w-11 h-11 rounded-xl bg-accent-soft flex items-center justify-center text-2xl shrink-0">${k.icon}</div>
-      <div>
-        <div class="text-2xl sm:text-3xl font-black leading-none">${k.val}</div>
-        <div class="text-[11px] text-muted mt-1 font-semibold">${k.label}</div>
-      </div>
-    </div>
-  `).join('');
-
-  const barChart = (elId, entries, labelFn) => {
-    const el = document.getElementById(elId);
-    if (!entries.length) { el.innerHTML = '<p class="text-xs text-muted">Aucune donnée.</p>'; return; }
-    const max = entries[0][1];
-    el.innerHTML = entries.map(([k, v]) => `
-      <div>
-        <div class="flex justify-between text-xs font-semibold mb-1">
-          <span class="truncate pr-2">${labelFn ? labelFn(k) : esc(k)}</span><span class="text-muted shrink-0">${v}</span>
-        </div>
-        <div class="hbar"><div style="width:${Math.max(4, (v / max) * 100)}%"></div></div>
-      </div>
-    `).join('');
-  };
-
-  const byYear = {};
-  matches.forEach(m => { const y = (m.date || '').slice(0, 4); if (y) byYear[y] = (byYear[y] || 0) + 1; });
-  barChart('statsByYear', Object.entries(byYear).sort(), y => 'Saison ' + y);
-
-  const byComp = {};
-  matches.forEach(m => { const c = m.competition || 'Match amical'; byComp[c] = (byComp[c] || 0) + 1; });
-  barChart('statsByComp', Object.entries(byComp).sort((a, b) => b[1] - a[1]).slice(0, 8));
-
-  const byStad = {};
-  matches.forEach(m => { if (m.stadium) byStad[m.stadium] = (byStad[m.stadium] || 0) + 1; });
-  barChart('statsByStadium', Object.entries(byStad).sort((a, b) => b[1] - a[1]).slice(0, 8));
-
-  const byRating = {};
-  rated.forEach(m => { const r = Math.round(num(m.rating)); byRating[r] = (byRating[r] || 0) + 1; });
-  barChart('statsByRating', Object.entries(byRating).sort((a, b) => parseInt(a[0]) - parseInt(b[0])), r => '⭐ ' + r + '/10');
-
-  const recent = matches.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 5);
-  document.getElementById('statsRecent').innerHTML = recent.length ? recent.map(m => `
-    <div class="flex items-center justify-between gap-2 text-xs border-b border-[var(--border-card)] pb-2 last:border-0">
-      <div class="min-w-0">
-        <span class="font-bold">${esc(m.homeName)} ${esc(m.homeScore)} - ${esc(m.awayScore)} ${esc(m.awayName)}</span>
-        <span class="text-muted block text-[10px]">${esc(m.competition || '')} • ${fmtDate(m.date)}</span>
-      </div>
-      ${m.rating ? `<span class="text-accent font-extrabold shrink-0">⭐ ${esc(m.rating)}/10</span>` : ''}
-    </div>
-  `).join('') : '<p class="text-xs text-muted">Aucun match enregistré.</p>';
-}
+/* Les statistiques avancées et les tableaux croisés sont dans stats.js. */
 
 /* ============================================================
    LISTE DES MATCHS

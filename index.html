@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mon Carnet de Stade — Style FotMob</title>
-  <link rel="manifest" href="manifest.webmanifest?v=2.5.2">
+  <link rel="manifest" href="manifest.webmanifest?v=2.6.0">
   <meta name="theme-color" content="#60df70">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2.5.2">
+  <link rel="stylesheet" href="styles.css?v=2.6.0">
 </head>
 <body class="antialiased">
 
@@ -155,19 +155,91 @@
 
     <!-- VUE 3 : MES STATISTIQUES PERSONNELLES -->
     <section id="viewStats" class="hidden space-y-5">
-      <div>
-        <h2 class="text-xl sm:text-2xl font-black tracking-tight">📈 Mes statistiques</h2>
-        <p class="text-xs text-muted mt-0.5">Ton bilan de spectateur, calculé sur tous tes matchs enregistrés.</p>
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-xl sm:text-2xl font-black tracking-tight">📈 Mes statistiques</h2>
+          <p class="text-xs text-muted mt-0.5">Filtre, croise les dimensions et explore chaque cellule.</p>
+        </div>
+        <span id="statsScopeText" class="text-[11px] font-bold text-accent">Chargement…</span>
       </div>
-      <div id="statsKpiGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"></div>
+
+      <div id="statsKpiGrid" class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4"></div>
+
+      <div class="ui-card p-4 sm:p-5 space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-muted">🔎 Filtrer l’analyse</h3>
+            <p class="text-[11px] text-muted mt-1">Les KPI, les graphiques et le tableau croisé sont recalculés.</p>
+          </div>
+          <button id="statsResetFiltersBtn" type="button" class="px-3 py-1.5 rounded-lg text-[11px] font-bold border border-[var(--border-card)] hover:border-[var(--accent)] transition shrink-0">Réinitialiser</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <input id="statsFilterSearch" type="text" placeholder="🔍 Rechercher..." class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]">
+          <select id="statsFilterSeason" class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]"></select>
+          <select id="statsFilterCompetition" class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]"></select>
+          <select id="statsFilterTeam" class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]"></select>
+          <select id="statsFilterStadium" class="w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs focus:outline-none focus:border-[var(--accent)]"></select>
+        </div>
+      </div>
+
+      <div class="ui-card p-4 sm:p-5 space-y-4">
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-muted">📊 Tableau croisé dynamique</h3>
+          <p class="text-[11px] text-muted mt-1">Choisis les lignes, les colonnes et la valeur à analyser.</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label class="block text-[11px] font-bold text-muted">Lignes
+            <select id="statsPivotRows" class="mt-1 w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent)]">
+              <option value="competition" selected>Compétition</option>
+              <option value="season">Saison</option>
+              <option value="year">Année</option>
+              <option value="stadium">Stade</option>
+              <option value="city">Ville</option>
+              <option value="homeTeam">Équipe domicile</option>
+              <option value="awayTeam">Équipe extérieur</option>
+              <option value="referee">Arbitre</option>
+              <option value="rating">Note</option>
+            </select>
+          </label>
+          <label class="block text-[11px] font-bold text-muted">Colonnes
+            <select id="statsPivotCols" class="mt-1 w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent)]">
+              <option value="competition">Compétition</option>
+              <option value="season" selected>Saison</option>
+              <option value="year">Année</option>
+              <option value="stadium">Stade</option>
+              <option value="city">Ville</option>
+              <option value="homeTeam">Équipe domicile</option>
+              <option value="awayTeam">Équipe extérieur</option>
+              <option value="referee">Arbitre</option>
+              <option value="rating">Note</option>
+            </select>
+          </label>
+          <label class="block text-[11px] font-bold text-muted">Valeur
+            <select id="statsPivotMetric" class="mt-1 w-full px-3 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-card)] text-xs text-[var(--text-main)] focus:outline-none focus:border-[var(--accent)]">
+              <option value="count" selected>Matchs</option>
+              <option value="goals">Buts</option>
+              <option value="avgRating">Note moyenne</option>
+              <option value="avgAttendance">Affluence moyenne</option>
+              <option value="ticketTotal">Billets (€)</option>
+              <option value="shots">Tirs</option>
+              <option value="sot">Tirs cadrés</option>
+              <option value="corners">Corners</option>
+            </select>
+          </label>
+        </div>
+        <div id="statsPivotTable"></div>
+      </div>
+
+      <div id="statsDrillPanel" class="ui-card p-4 sm:p-5 hidden"></div>
+
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">📅 Matchs par saison</h3><div id="statsByYear" class="space-y-2.5"></div></div>
+        <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">📅 Matchs par année</h3><div id="statsByYear" class="space-y-2.5"></div></div>
         <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🏆 Par compétition</h3><div id="statsByComp" class="space-y-2.5"></div></div>
         <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🏟️ Par stade</h3><div id="statsByStadium" class="space-y-2.5"></div></div>
         <div class="ui-card p-5"><h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">⭐ Répartition de tes notes</h3><div id="statsByRating" class="space-y-2.5"></div></div>
       </div>
       <div class="ui-card p-5">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🕒 Tes 5 derniers matchs</h3>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-muted mb-4">🕒 Derniers matchs de la sélection</h3>
         <div id="statsRecent" class="space-y-2"></div>
       </div>
     </section>
@@ -546,8 +618,9 @@
   </div>
 
   <div id="debugPanel" style="display:none;position:fixed;bottom:0;left:0;right:0;max-height:40vh;overflow:auto;background:#000;color:#0f0;font:11px monospace;padding:6px;z-index:9999;white-space:pre-wrap"></div>
-  <script src="reference-data.js?v=2.5.2"></script>
-  <script src="app.js?v=2.5.2"></script>
+  <script src="reference-data.js?v=2.6.0"></script>
+  <script src="app.js?v=2.6.0"></script>
+  <script src="stats.js?v=2.6.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
